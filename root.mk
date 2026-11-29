@@ -51,6 +51,13 @@ config:
 		sed -i.bak "/^USER_EMAIL=/s/USER_EMAIL=.*/USER_EMAIL=`git config user.email`/" $$file && rm $$file.bak; \
 	done
 
+	@# Pravidla routeru lokální proxy (docker-compose.local-proxy.yml receptu basic): Traefik bere
+	@# v Host() a HostSNI() jednu doménu, PROJECT_URL jich může mít víc čárkou - rozepíšou se přes ||
+	@hosts=$$(sed -n 's/^PROJECT_URL=//p' docker/.env | tail -n1 | tr -d '"' | tr ',' ' '); http=; sni=; \
+	for h in $$hosts; do http="$${http:+$$http || }Host(\`$$h\`)"; sni="$${sni:+$$sni || }HostSNI(\`$$h\`)"; done; \
+	sed -i.bak -e '/^LOCAL_PROXY_RULE_HTTP=/d' -e '/^LOCAL_PROXY_RULE_SNI=/d' docker/.env && rm docker/.env.bak; \
+	printf 'LOCAL_PROXY_RULE_HTTP=%s\nLOCAL_PROXY_RULE_SNI=%s\n' "$$http" "$$sni" >> docker/.env
+
 	@command -v git > /dev/null && git config core.hooksPath hooks || true
 	@if [ "$$(git remote get-url sandbox 2>/dev/null)" = "$(SANDBOX_REMOTE_URL)" ] \
 		&& ! git for-each-ref --format='%(upstream:remotename)' refs/heads | grep -qx sandbox; then \
