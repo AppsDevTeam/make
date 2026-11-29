@@ -27,8 +27,9 @@ $(sort $(ADT_DOCKER_TARGETS) $(DOCKER_MAKE_TARGETS)):
 ################################################################################
 # Konfigurace
 
-# Remote šablony projektu (sandbox), `make config` ho přidá. Prázdné = nepřidávat.
-SANDBOX_REMOTE ?= ssh://git@git.appsdevteam.com:2222/adt/sandbox_web.git
+# Remote šablony (sandbox) už projekt nepotřebuje - infrastrukturu dávají recepty. `make config`
+# ho odebere, když míří na šablonu a nesleduje ho žádná větev (v repu sandboxu je to jeho jediný remote).
+SANDBOX_REMOTE_URL ?= ssh://git@git.appsdevteam.com:2222/adt/sandbox_web.git
 
 # CONFIG_STAGE: pracovní kopie pro jinou stage než local (CI: `make config CONFIG_STAGE=ci`,
 # aby nepotřebovalo klíč k šifrovanému config/*/.env.local); lokální hodnoty níže se dosadí vždy
@@ -51,7 +52,10 @@ config:
 	done
 
 	@command -v git > /dev/null && git config core.hooksPath hooks || true
-	@[ -z "$(SANDBOX_REMOTE)" ] || git remote get-url sandbox >/dev/null 2>&1 || git remote add sandbox $(SANDBOX_REMOTE)
+	@if [ "$$(git remote get-url sandbox 2>/dev/null)" = "$(SANDBOX_REMOTE_URL)" ] \
+		&& ! git for-each-ref --format='%(upstream:remotename)' refs/heads | grep -qx sandbox; then \
+		git remote remove sandbox && echo "config: remote sandbox odebrán - infrastrukturu dávají recepty (make recipes-update)"; \
+	fi
 
 # Recepty adt/recipes (soubory infrastruktury, které projekt přebírá beze změny) podle .recipes projektu:
 # recipes-check vypíše, co chybí nebo se liší, recipes-update je přepíše a připraví do indexu (FORCE=1
@@ -63,61 +67,6 @@ RECIPES_CACHE ?= $(HOME)/.cache/adt-recipes
 recipes-check recipes-update:
 	@RECIPES_FILE='$(RECIPES_FILE)' RECIPES_REPO='$(RECIPES_REPO)' RECIPES_CACHE='$(RECIPES_CACHE)' \
 		RECIPES_DEV='$(RECIPES_DEV)' FORCE='$(FORCE)' $(ADT_MAKE_SELF)bin/recipes $(@:recipes-%=%)
-
-# Přechodné (projekty založené před recepty, nahrazuje recipes-update):
-# Soubory šablony (seznam .skeleton z větve šablony) do projektu: přepíše je verzí šablony a připraví
-# do indexu, commit je na projektu. Co projekt potřebuje jinak, patří na místa pro rozšíření
-# (docs/skeleton.md šablony), ne do těchto souborů - rozdělané změny v nich proto cíl zastaví
-# (FORCE=1 je přepíše). Seznam se bere z šablony, takže nový soubor šablony přibude sám.
-# Makefile s řádky, které v něm šablona nikdy neměla (PROJECTS, MIGRATIONS_*, TEST_ENV_* ...), zastaví
-# taky - staré verze řádků šablony nevadí, porovnává se s celou historií souboru v šabloně:
-# přepsáním by projekt o nastavení přišel, patří do app.mk / project/app.mk.
-SKELETON_REF ?= sandbox/sandbox
-SKELETON_MAKEFILES ?= makefile project/makefile docker/makefile
-.PHONY: skeleton-update
-skeleton-update:
-	@git fetch -q $(firstword $(subst /, ,$(SKELETON_REF)))
-	@set -e; t=$$(mktemp); trap 'rm -f "$$t"' EXIT; \
-	files=$$(git show $(SKELETON_REF):.skeleton | sed -e 's/[[:space:]]*#.*//' -e '/^[[:space:]]*$$/d'); \
-	[ -n "$$files" ] || { echo "skeleton-update: $(SKELETON_REF) nemá .skeleton" >&2; exit 1; }; \
-	if [ "$(FORCE)" != 1 ] && [ -n "$$(git status --porcelain -- .skeleton $$files)" ]; then \
-		echo "skeleton-update: rozdělané změny v souborech šablony, commitni je nebo FORCE=1 je přepíše:" >&2; \
-		git status --short -- .skeleton $$files >&2; exit 1; \
-	fi; \
-	if [ "$(FORCE)" != 1 ]; then \
-		for f in $(SKELETON_MAKEFILES); do \
-			[ -f "$$f" ] && git show "$(SKELETON_REF):$$f" > "$$t" 2>/dev/null || continue; \
-			git log --format= -p "$(SKELETON_REF)" -- "$$f" | sed -n 's/^[-+]//p' >> "$$t"; \
-			extra=$$(grep -vxF -f "$$t" "$$f" | grep -v '^[[:space:]]*\(#\|$$\)' || true); \
-			[ -z "$$extra" ] || { printf 'skeleton-update: %s má řádky navíc proti šabloně - přesuň je do app.mk vedle něj (FORCE=1 je zahodí):\n%s\n' "$$f" "$$extra" >&2; exit 1; }; \
-		done; \
-	fi; \
-	old=$$(git show HEAD:.skeleton 2>/dev/null | sed -e 's/[[:space:]]*#.*//' -e '/^[[:space:]]*$$/d' || true); \
-	git checkout $(SKELETON_REF) -- .skeleton $$files; \
-	git diff --cached --stat HEAD -- .skeleton $$files; \
-	for f in $$old; do echo "$$files" | grep -qxF "$$f" || [ ! -e "$$f" ] || echo "skeleton-update: $$f šablona už nevlastní - smaž ho, nebo si ho nech jako soubor projektu"; done; \
-	ours=$$(grep -m1 'component:' .gitlab-ci.yml 2>/dev/null || true); \
-	theirs=$$(git show $(SKELETON_REF):.gitlab-ci.yml 2>/dev/null | grep -m1 'component:' || true); \
-	[ "$$ours" = "$$theirs" ] || printf 'skeleton-update: CI komponenta v .gitlab-ci.yml je jinde než v šabloně:\n  projekt:%s\n  šablona:%s\n' "$${ours#*component:}" "$${theirs#*component:}"
-
-# Kontrola bez zápisu: soubory ze seznamu .skeleton šablony, které v projektu chybí nebo se liší od
-# šablony, a jiný tag CI komponenty. Nenulový návrat, když projekt není se šablonou srovnaný (jde
-# pustit i v CI); co dál, řekne make skeleton-update.
-.PHONY: skeleton-check
-skeleton-check:
-	@git fetch -q $(firstword $(subst /, ,$(SKELETON_REF)))
-	@files=$$(git show $(SKELETON_REF):.skeleton | sed -e 's/[[:space:]]*#.*//' -e '/^[[:space:]]*$$/d'); \
-	[ -n "$$files" ] || { echo "skeleton-check: $(SKELETON_REF) nemá .skeleton" >&2; exit 1; }; \
-	bad=0; \
-	for f in .skeleton $$files; do \
-		if [ ! -e "$$f" ]; then echo "chybí:   $$f"; bad=1; \
-		elif ! git show "$(SKELETON_REF):$$f" | cmp -s - "$$f"; then echo "liší se: $$f"; bad=1; fi; \
-	done; \
-	ours=$$(grep -m1 'component:' .gitlab-ci.yml 2>/dev/null || true); \
-	theirs=$$(git show $(SKELETON_REF):.gitlab-ci.yml 2>/dev/null | grep -m1 'component:' || true); \
-	[ "$$ours" = "$$theirs" ] || { echo "CI komponenta:$${ours#*component:} (šablona:$${theirs#*component:})"; bad=1; }; \
-	if [ $$bad = 0 ]; then echo "skeleton-check: projekt má soubory šablony $(SKELETON_REF)"; \
-	else echo "skeleton-check: projekt není srovnaný se šablonou $(SKELETON_REF) - make skeleton-update (docs/skeleton.md šablony)" >&2; exit 1; fi
 
 # Druhá izolovaná instance projektu (např. pro Claude Code): make config && make config-claude N=1
 # CONFIG_CLAUDE_DOMAIN: lokální doména projektu, druhá instance dostane <doména>_cl<N>.<tld>
