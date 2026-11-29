@@ -130,7 +130,7 @@ cílů musí sedět s receptem.
 | `migrations-diff` | `migrations:diff` + `MIGRATIONS_DIFF_ARGS` |
 | `migrations-kill-sessions` | jen s `MIGRATIONS_KILL_SESSIONS = 1`: `dbal:kill-sessions` (adt/doctrine-components) před migracemi v údržbě |
 | `reload-consumers` | `RELOAD_CONSUMERS` pro každý projekt, prázdné = nic |
-| `db-recreate`, `db-dump` | databáze MySQL (recept mysql adt/recipes), jen local a ci, viz níže |
+| `db-recreate`, `db-dump` | databáze MySQL nebo PostgreSQL (recepty mysql / postgres adt/recipes), jen local a ci, viz níže |
 | `test` | všechny suity (`tests/*.suite.yml`) paralelně, `TEST_ENV_<Suite>`, `TEST_BEFORE_<Suite>`, `TEST_SHARDS_<Suite>` |
 | `test-suite SUITE=<S> [SHARD=i/N]` | jedna suita nebo její část (po celých Cestech, `bin/test-shard-files`) |
 | `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | |
@@ -169,17 +169,24 @@ migrations-before::
 
 ### Databáze
 
-Pro MySQL z receptu mysql (adt/recipes), jen na stage local a ci. `root` je jen uvnitř kontejneru
-`<PROJECT_NAME>_mysql` (`MYSQL_ROOT_HOST=localhost`), cíle ho volají přes `docker exec` s heslem
-z prostředí kontejneru - `project/.env` ho nemá. Aplikace jde pod `MYSQL_USER` kontejneru.
+Pro MySQL z receptu mysql a PostgreSQL z receptu postgres (adt/recipes), jen na stage local a ci.
+`DB_ENGINE` (`mysql` / `postgres`) se pozná podle receptu `postgres` v `.recipes`.
+
+- MySQL: `root` je jen uvnitř kontejneru `<PROJECT_NAME>_mysql` (`MYSQL_ROOT_HOST=localhost`), cíle ho
+  volají přes `docker exec` s heslem z prostředí kontejneru - `project/.env` ho nemá. Aplikace jde pod
+  `MYSQL_USER` kontejneru.
+- PostgreSQL: superuser `postgres` jen přes socket v kontejneru `<PROJECT_NAME>_postgres` (po síti ho recept
+  odmítá). `db-recreate` zakládá databázi s vlastníkem `POSTGRES_APP_USER` a dump nalévá pod ním, `db-dump`
+  je bez vlastníků a práv (`pg_dump --no-owner --no-privileges`).
 
 | Cíl / proměnná | |
 |---|---|
-| `db-recreate [PROJECTS=<p>] [APP_TEST=1]` | pro každý projekt z `PROJECTS` (bez nich jednou) smaže a založí `DB_NAME`, dá na ni `MYSQL_USER` všechna práva, nalije `DB_DUMP` a domigruje |
+| `db-recreate [PROJECTS=<p>] [APP_TEST=1]` | pro každý projekt z `PROJECTS` (bez nich jednou) smaže a založí `DB_NAME` (MySQL: práva pro `MYSQL_USER`, PostgreSQL: vlastník `POSTGRES_APP_USER`), nalije `DB_DUMP` a domigruje |
 | `db-dump [APP_ENV=project/<p>]` | přepíše `DB_DUMP` dumpem `DB_NAME` |
 | `DB_NAME` | `<PROJECT_NAME>[_<projekt>][_test]` podle `APP_ENV` a `APP_TEST` |
 | `DB_COLLATION` | `utf8mb4_unicode_ci` |
 | `DB_DUMP` | výchozí schéma, na které se pouští migrace; prázdné = migrace od nuly |
+| `PG_EXEC`, `PG_SUPER` | příkaz v kontejneru PostgreSQL (`$(PG_EXEC) pg_dump ...`), resp. `psql` superuseru (`$(PG_SUPER) -c '...'`) |
 | `MYSQL_ROOT`, `MYSQL_ROOT_EXEC` | `mysql -uroot` v kontejneru (`$(MYSQL_ROOT) -e '...'`), resp. libovolný příkaz s heslem roota (`$(MYSQL_ROOT_EXEC) mysqldump -uroot ...`) |
 
 Typicky `init-after::` volá `db-recreate` (lokálně) a `test-prepare` testovací databázi:

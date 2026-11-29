@@ -253,13 +253,18 @@ else
 endif
 
 ################################################################################
-# Databáze (MySQL z receptu mysql adt/recipes, jen local a ci)
+# Databáze (MySQL z receptu mysql, PostgreSQL z receptu postgres adt/recipes, jen local a ci)
 #
-# root je jen uvnitř kontejneru (MYSQL_ROOT_HOST=localhost) a heslo má kontejner v prostředí,
+# MySQL: root je jen uvnitř kontejneru (MYSQL_ROOT_HOST=localhost) a heslo má kontejner v prostředí,
 # project/.env ho nemá. Aplikace jde pod MYSQL_USER kontejneru - image mu dá práva jen na
 # MYSQL_DATABASE, na další databáze (projekty z PROJECTS, testovací) mu je dává db-recreate.
+# PostgreSQL: superuser postgres jen přes socket v kontejneru (po síti ho recept odmítá), aplikace
+# jde pod POSTGRES_APP_USER, kterému db-recreate databáze zakládá jako vlastníkovi.
+DB_ENGINE ?= $(if $(shell grep -sqx postgres ../.recipes && echo 1),postgres,mysql)
 MYSQL_ROOT_EXEC = docker exec -i $(PROJECT_NAME)_mysql sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" exec "$$@"' --
 MYSQL_ROOT = $(MYSQL_ROOT_EXEC) mysql -uroot
+PG_EXEC = docker exec -i $(PROJECT_NAME)_postgres
+PG_SUPER = $(PG_EXEC) psql -v ON_ERROR_STOP=1 -U postgres
 
 # Databáze projektu s APP_ENV=project/<p> je <PROJECT_NAME>_<p>, testovací (APP_TEST=1) s _test.
 # Neexportuje se: makefile projektu exportuje vše a db-recreate by v podřízeném make pro každý projekt
@@ -276,19 +281,32 @@ DB_DUMP ?=
 db-recreate:
 	$(call for_each_project,db-recreate,$(SUBMAKE) _db-recreate $$APP_ENV_ARG;)
 
-# Nejdřív čeká na MySQL: v CI je build hotový dřív, než po startu kontejneru přijímá spojení
+# Nejdřív čeká na databázi: v CI je build hotový dřív, než po startu kontejneru přijímá spojení.
+# Postgres přes TCP - dočasný server init skriptů image poslouchá jen na socketu a pak restartuje.
 _db-recreate:
 	@case "$(STAGE)" in local|ci) ;; *) echo "db-recreate jen na stage local a ci (STAGE=$(STAGE))" >&2; exit 1;; esac
+ifeq ($(DB_ENGINE),postgres)
+	@for i in $$(seq 1 60); do $(PG_EXEC) pg_isready -q -h 127.0.0.1 -U postgres && exit 0; sleep 2; done; echo 'PostgreSQL nenaběhl do 120 s' >&2; exit 1
+	@echo "Databáze $(DB_NAME)"
+	@$(PG_EXEC) sh -c 'printf "%s\n" "SET client_min_messages = warning;" "DROP DATABASE IF EXISTS :\"db\" WITH (FORCE);" "CREATE DATABASE :\"db\" OWNER :\"owner\";" | psql -q -v ON_ERROR_STOP=1 -U postgres -v db="$$1" -v owner="$$POSTGRES_APP_USER"' -- '$(DB_NAME)'
+	$(if $(DB_DUMP),@$(PG_EXEC) sh -c 'exec psql -q -o /dev/null -v ON_ERROR_STOP=1 -U "$$POSTGRES_APP_USER" -d "$$1"' -- '$(DB_NAME)' < $(DB_DUMP))
+else
 	@for i in $$(seq 1 60); do $(MYSQL_ROOT) -e 'SELECT 1' >/dev/null 2>&1 && exit 0; sleep 2; done; echo 'MySQL nenaběhla do 120 s' >&2; exit 1
 	@echo "Databáze $(DB_NAME)"
 	@$(MYSQL_ROOT_EXEC) sh -c 'mysql -uroot -e "DROP DATABASE IF EXISTS \`$$1\`; CREATE DATABASE \`$$1\` COLLATE $$2; GRANT ALL PRIVILEGES ON \`$$1\`.* TO \`$$MYSQL_USER\`@\`%\`"' -- '$(DB_NAME)' '$(DB_COLLATION)'
 	$(if $(DB_DUMP),@$(MYSQL_ROOT) '$(DB_NAME)' < $(DB_DUMP))
+endif
 	$(if $(filter 1,$(MIGRATIONS_ENABLED)),@$(MIGRATIONS))
 
-# Přepíše DB_DUMP schématem databáze DB_NAME (jednoho projektu: APP_ENV=project/<p>)
+# Přepíše DB_DUMP schématem databáze DB_NAME (jednoho projektu: APP_ENV=project/<p>). Postgres bez
+# vlastníků a práv - db-recreate ho nalévá pod uživatelem aplikace, objekty pak patří jemu.
 db-dump:
 	@[ -n "$(DB_DUMP)" ] || { echo 'db-dump potřebuje DB_DUMP' >&2; exit 1; }
+ifeq ($(DB_ENGINE),postgres)
+	$(PG_EXEC) pg_dump -U postgres --no-owner --no-privileges '$(DB_NAME)' > $(DB_DUMP)
+else
 	$(MYSQL_ROOT_EXEC) mysqldump -uroot '$(DB_NAME)' > $(DB_DUMP)
+endif
 
 ################################################################################
 # Testy (Codeception)
