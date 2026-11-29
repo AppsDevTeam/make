@@ -7,6 +7,7 @@
 # v kontejneru ani CI by bez tokenu nestáhly.
 #   recipes check   - soubory receptů, které v projektu chybí nebo se liší (obsah, spustitelnost)
 #   recipes update  - přepíše je verzí receptu a připraví do indexu (FORCE=1 i přes rozdělané změny)
+# Oba navíc porovnají balíčky z recipes/<recept>/packages s composer.lock a yarn.lock (bin/recipes-packages).
 set -euo pipefail
 
 cmd=${1:-}
@@ -77,6 +78,14 @@ dup=$(printf '%s\n' "$list" | cut -f2 | uniq -d)
 files=$(printf '%s\n' "$list" | cut -f2)
 label="adt/recipes ${RECIPES_DEV:+(RECIPES_DEV) }${version} (${RESOLVED[*]})"
 
+packages() {
+	local r args=()
+	for r in "${RESOLVED[@]}"; do
+		[ -f "$src/recipes/$r/packages" ] && args+=("$r=$src/recipes/$r/packages")
+	done
+	[ ${#args[@]} -eq 0 ] || "$(dirname "$0")/recipes-packages" "$1" "${args[@]}"
+}
+
 if [ "$cmd" = check ]; then
 	bad=0
 	while IFS="	" read -r r f; do
@@ -88,6 +97,7 @@ if [ "$cmd" = check ]; then
 		elif [ $sx != $fx ]; then echo "práva:   $f ($r, spustitelnost)"; bad=1
 		fi
 	done <<< "$list"
+	packages check || bad=1
 	if [ $bad = 0 ]; then echo "recipes-check: soubory odpovídají $label"
 	else echo "recipes-check: projekt neodpovídá $label - make recipes-update" >&2; exit 1; fi
 	exit 0
@@ -125,4 +135,5 @@ if old=$(git show "HEAD:$file" 2>/dev/null); then
 		fi
 	fi
 fi
+packages update
 echo "recipes-update: soubory z $label připravené v indexu, commit je na projektu"

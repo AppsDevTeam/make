@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Balíčky, které recepty potřebují (recipes/<recept>/packages), proti composer.lock a yarn.lock projektu.
+
+Řádek souboru packages: `<composer|npm> <balíček> <minimální verze> [dev]`, # = komentář.
+Balíček musí být v composer.lock / yarn.lock (i jako nepřímá závislost) a jeho verze nesmí být nižší.
+
+  recipes-packages check  <recept>=<soubor packages> ...  - chybějící nebo staré balíčky, nenulový návrat
+  recipes-packages update <recept>=<soubor packages> ...  - totéž jako upozornění a příkazy k doinstalování
+
+Adresář composer.json a package.json: RECIPES_PACKAGES_DIR (výchozí project).
+"""
+import json
+import os
+import re
+import sys
+
+
+def version_tuple(version):
+    """'v7.5.0' -> (7, 5, 0); vývojová větev (dev-…, …-dev) -> None"""
+    match = re.match(r'^v?(\d+(?:\.\d+)*)$', version.strip())
+    return tuple(int(part) for part in match.group(1).split('.')) if match else None
+
+
+def at_least(locked, minimum):
+    a, b = list(locked), list(minimum)
+    length = max(len(a), len(b))
+    return a + [0] * (length - len(a)) >= b + [0] * (length - len(b))
+
+
+def composer_state(directory):
+    with open(os.path.join(directory, 'composer.json')) as f:
+        manifest = json.load(f)
+    declared = set(manifest.get('require', {})) | set(manifest.get('require-dev', {}))
+    locked = {}
+    lock_file = os.path.join(directory, 'composer.lock')
+    if os.path.exists(lock_file):
+        with open(lock_file) as f:
+            lock = json.load(f)
+        for package in lock.get('packages', []) + lock.get('packages-dev', []):
+            locked[package['name']] = package['version']
+    return declared, locked
+
+
+def yarn_locked(lock_file):
+    """Verze z yarn.lock (Yarn berry i classic); balíček ve více verzích -> nejvyšší"""
+    locked = {}
+    names = []
+    with open(lock_file) as f:
+        for line in f:
+            if line and not line[0].isspace() and line.rstrip().endswith(':') and not line.startswith('#'):
+                names = []
+                for descriptor in line.rstrip()[:-1].split(','):
+                    descriptor = descriptor.strip().strip('"')
+                    descriptor = descriptor.split('@npm:')[0] if '@npm:' in descriptor else descriptor
+                    at = descriptor.rfind('@')
+                    names.append(descriptor[:at] if at > 0 else descriptor)
+                continue
+            match = re.match(r'^\s+version:?\s+"?([^"\s]+)"?', line)
+            if match and names:
+                for name in names:
+                    current = locked.get(name)
+                    new = version_tuple(match.group(1))
+                    if current is None or (new is not None and version_tuple(current) is not None
+                                           and new > version_tuple(current)):
+                        locked[name] = match.group(1)
+                names = []
+    return locked
+
+
+def npm_state(directory):
+    with open(os.path.join(directory, 'package.json')) as f:
+        manifest = json.load(f)
+    declared = set(manifest.get('dependencies', {})) | set(manifest.get('devDependencies', {}))
+    lock_file = os.path.join(directory, 'yarn.lock')
+    return declared, (yarn_locked(lock_file) if os.path.exists(lock_file) else {})
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ('check', 'update'):
+        sys.exit('použití: recipes-packages check|update <recept>=<soubor packages> ...')
+    mode = sys.argv[1]
+    directory = os.environ.get('RECIPES_PACKAGES_DIR', 'project')
+
+    required = []
+    for argument in sys.argv[2:]:
+        recipe, path = argument.split('=', 1)
+        with open(path) as f:
+            for number, line in enumerate(f, 1):
+                fields = line.split('#', 1)[0].split()
+                if not fields:
+                    continue
+                if len(fields) not in (3, 4) or fields[0] not in ('composer', 'npm') \
+                        or (len(fields) == 4 and fields[3] != 'dev') or version_tuple(fields[2]) is None:
+                    sys.exit(f'recipes-packages: {recipe}/packages:{number}: čekám "<composer|npm> <balíček> <verze> [dev]"')
+                required.append((recipe, fields[0], fields[1], fields[2], len(fields) == 4))
+    if not required:
+        return
+
+    states = {}
+    problems = []
+    for recipe, manager, name, minimum, dev in required:
+        if manager not in states:
+            manifest = os.path.join(directory, 'composer.json' if manager == 'composer' else 'package.json')
+            states[manager] = (composer_state if manager == 'composer' else npm_state)(directory) \
+                if os.path.exists(manifest) else (set(), {})
+        declared, locked = states[manager]
+        if name not in locked:
+            reason = 'není v lock souboru (composer update / yarn install)' if name in declared else 'chybí'
+            problems.append((recipe, manager, name, minimum, dev, reason))
+        elif version_tuple(locked[name]) is not None \
+                and not at_least(version_tuple(locked[name]), version_tuple(minimum)):
+            problems.append((recipe, manager, name, minimum, dev, f'zamčená {locked[name]}'))
+
+    if not problems:
+        print(f'recipes-packages: balíčky receptů v {directory}/ jsou ({len(required)})')
+        return
+
+    prefix = 'recipes-check' if mode == 'check' else 'recipes-update'
+    print(f'{prefix}: balíčky, které recepty potřebují ({directory}/):', file=sys.stderr)
+    for recipe, manager, name, minimum, dev, reason in problems:
+        print(f'  {manager} {name} >= {minimum}{" (dev)" if dev else ""} - {reason} ({recipe})', file=sys.stderr)
+    for manager, dev in (('composer', False), ('composer', True), ('npm', False), ('npm', True)):
+        names = [f'{n}:^{m}' if manager == 'composer' else f'{n}@^{m}'
+                 for _, mg, n, m, d, _ in problems if mg == manager and d == dev]
+        if names:
+            command = 'composer require' if manager == 'composer' else 'yarn add'
+            flag = (' --dev' if manager == 'composer' else ' -D') if dev else ''
+            print(f'  -> v {directory}/: {command}{flag} {" ".join(names)}', file=sys.stderr)
+    if mode == 'check':
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
