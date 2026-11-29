@@ -253,6 +253,44 @@ else
 endif
 
 ################################################################################
+# Databáze (MySQL z receptu mysql adt/recipes, jen local a ci)
+#
+# root je jen uvnitř kontejneru (MYSQL_ROOT_HOST=localhost) a heslo má kontejner v prostředí,
+# project/.env ho nemá. Aplikace jde pod MYSQL_USER kontejneru - image mu dá práva jen na
+# MYSQL_DATABASE, na další databáze (projekty z PROJECTS, testovací) mu je dává db-recreate.
+MYSQL_ROOT_EXEC = docker exec -i $(PROJECT_NAME)_mysql sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" exec "$$@"' --
+MYSQL_ROOT = $(MYSQL_ROOT_EXEC) mysql -uroot
+
+# Databáze projektu s APP_ENV=project/<p> je <PROJECT_NAME>_<p>, testovací (APP_TEST=1) s _test.
+# Neexportuje se: makefile projektu exportuje vše a db-recreate by v podřízeném make pro každý projekt
+# dostal hodnotu z rodiče, vyhodnocenou bez APP_ENV.
+DB_NAME ?= $(PROJECT_NAME)$(if $(APP_ENV),_$(notdir $(APP_ENV)))$(if $(filter 1,$(APP_TEST)),_test)
+unexport DB_NAME
+DB_COLLATION ?= utf8mb4_unicode_ci
+# Výchozí schéma (dump), na které db-recreate pustí migrace - prázdné = migrace od nuly
+DB_DUMP ?=
+
+.PHONY: db-recreate db-dump _db-recreate
+# Smaže a znovu založí databázi každého projektu z PROJECTS (jen jednu: PROJECTS=<p>), nalije
+# DB_DUMP a domigruje. Testovací databáze: APP_TEST=1.
+db-recreate:
+	$(call for_each_project,db-recreate,$(SUBMAKE) _db-recreate $$APP_ENV_ARG;)
+
+# Nejdřív čeká na MySQL: v CI je build hotový dřív, než po startu kontejneru přijímá spojení
+_db-recreate:
+	@case "$(STAGE)" in local|ci) ;; *) echo "db-recreate jen na stage local a ci (STAGE=$(STAGE))" >&2; exit 1;; esac
+	@for i in $$(seq 1 60); do $(MYSQL_ROOT) -e 'SELECT 1' >/dev/null 2>&1 && exit 0; sleep 2; done; echo 'MySQL nenaběhla do 120 s' >&2; exit 1
+	@echo "Databáze $(DB_NAME)"
+	@$(MYSQL_ROOT_EXEC) sh -c 'mysql -uroot -e "DROP DATABASE IF EXISTS \`$$1\`; CREATE DATABASE \`$$1\` COLLATE $$2; GRANT ALL PRIVILEGES ON \`$$1\`.* TO \`$$MYSQL_USER\`@\`%\`"' -- '$(DB_NAME)' '$(DB_COLLATION)'
+	$(if $(DB_DUMP),@$(MYSQL_ROOT) '$(DB_NAME)' < $(DB_DUMP))
+	$(if $(filter 1,$(MIGRATIONS_ENABLED)),@$(MIGRATIONS))
+
+# Přepíše DB_DUMP schématem databáze DB_NAME (jednoho projektu: APP_ENV=project/<p>)
+db-dump:
+	@[ -n "$(DB_DUMP)" ] || { echo 'db-dump potřebuje DB_DUMP' >&2; exit 1; }
+	$(MYSQL_ROOT_EXEC) mysqldump -uroot '$(DB_NAME)' > $(DB_DUMP)
+
+################################################################################
 # Testy (Codeception)
 
 # Suity = tests/<Suite>.suite.yml

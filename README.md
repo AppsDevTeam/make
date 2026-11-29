@@ -111,7 +111,7 @@ Vývoj balíčku: `ADT_MAKE_DEV=/absolutní/cesta/ke/klonu make ...` načte klon
 | `playwright-restart` | restart Playwright kontejnerů projektu |
 | `help` (výchozí) | seznam cílů včetně přeposílaných |
 
-Do `project/` se přeposílá: `analyse*`, `audit`, `build`, `checkout`, `clear`, `init`,
+Do `project/` se přeposílá: `analyse*`, `audit`, `build`, `checkout`, `clear`, `db-*`, `init`,
 `migrations`, `migrations-diff`, `reload-consumers`, `sbom`, `sbom-check`, `test*`, `watch`
 a cokoli z `PROJECT_MAKE_TARGETS`. Do `docker/`: `docker-*`, `audit-image` a `DOCKER_MAKE_TARGETS`.
 
@@ -130,6 +130,7 @@ cílů musí sedět s receptem.
 | `migrations-diff` | `migrations:diff` + `MIGRATIONS_DIFF_ARGS` |
 | `migrations-kill-sessions` | jen s `MIGRATIONS_KILL_SESSIONS = 1`: `dbal:kill-sessions` (adt/doctrine-components) před migracemi v údržbě |
 | `reload-consumers` | `RELOAD_CONSUMERS` pro každý projekt, prázdné = nic |
+| `db-recreate`, `db-dump` | databáze MySQL (recept mysql adt/recipes), jen local a ci, viz níže |
 | `test` | všechny suity (`tests/*.suite.yml`) paralelně, `TEST_ENV_<Suite>`, `TEST_BEFORE_<Suite>`, `TEST_SHARDS_<Suite>` |
 | `test-suite SUITE=<S> [SHARD=i/N]` | jedna suita nebo její část (po celých Cestech, `bin/test-shard-files`) |
 | `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | |
@@ -164,6 +165,34 @@ RELOAD_CONSUMERS = $(APP) background-queue:reload-consumers $(CONSUMERS)
 
 migrations-before::
 	@$(SUBMAKE) _migrations-deploy MIGRATIONS_COMMAND=migrations-shared APP_ENV= MIGRATIONS_LABEL='společná DB'
+```
+
+### Databáze
+
+Pro MySQL z receptu mysql (adt/recipes), jen na stage local a ci. `root` je jen uvnitř kontejneru
+`<PROJECT_NAME>_mysql` (`MYSQL_ROOT_HOST=localhost`), cíle ho volají přes `docker exec` s heslem
+z prostředí kontejneru - `project/.env` ho nemá. Aplikace jde pod `MYSQL_USER` kontejneru.
+
+| Cíl / proměnná | |
+|---|---|
+| `db-recreate [PROJECTS=<p>] [APP_TEST=1]` | pro každý projekt z `PROJECTS` (bez nich jednou) smaže a založí `DB_NAME`, dá na ni `MYSQL_USER` všechna práva, nalije `DB_DUMP` a domigruje |
+| `db-dump [APP_ENV=project/<p>]` | přepíše `DB_DUMP` dumpem `DB_NAME` |
+| `DB_NAME` | `<PROJECT_NAME>[_<projekt>][_test]` podle `APP_ENV` a `APP_TEST` |
+| `DB_COLLATION` | `utf8mb4_unicode_ci` |
+| `DB_DUMP` | výchozí schéma, na které se pouští migrace; prázdné = migrace od nuly |
+| `MYSQL_ROOT`, `MYSQL_ROOT_EXEC` | `mysql -uroot` v kontejneru (`$(MYSQL_ROOT) -e '...'`), resp. libovolný příkaz s heslem roota (`$(MYSQL_ROOT_EXEC) mysqldump -uroot ...`) |
+
+Typicky `init-after::` volá `db-recreate` (lokálně) a `test-prepare` testovací databázi:
+
+```make
+DB_DUMP = tests/data/dump.sql
+
+init-after::
+	@[ "$(STAGE)" = ci ] || $(SUBMAKE) db-recreate
+
+test-prepare: _test-db
+_test-db:
+	@$(SUBMAKE) db-recreate PROJECTS=cashdesk APP_TEST=1
 ```
 
 ## Kontejnery (`docker.mk`)
