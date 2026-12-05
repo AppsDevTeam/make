@@ -46,7 +46,7 @@ resolve() {
 visit() {
 	local src=$1 r=$2 x
 	[[ "$r" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "neplatné jméno receptu '$r'"
-	[ -d "$src/recipes/$r/files" ] || die "recept '$r' v adt/recipes neexistuje"
+	[ -d "$src/recipes/$r" ] || die "recept '$r' v adt/recipes neexistuje"
 	for x in ${RESOLVED[@]+"${RESOLVED[@]}"}; do [ "$x" = "$r" ] && return 0; done
 	for x in ${VISITING[@]+"${VISITING[@]}"}; do [ "$x" = "$r" ] && die "cyklická závislost receptů přes '$r'"; done
 	VISITING+=("$r")
@@ -60,6 +60,8 @@ visit() {
 owned() {
 	local src=$1 r; shift
 	for r in "$@"; do
+		# recept jen s balíčky a návodem (doctrine) soubory nemá
+		[ -d "$src/recipes/$r/files" ] || continue
 		(cd "$src/recipes/$r/files" && find . -type f | sed -e 's|^\./||' -e "s|^|$r	|")
 	done | sort -t "	" -k2
 }
