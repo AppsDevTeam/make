@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Kontrola vrstev config/ pro .env, docker/.env a project/.env (make _env-check).
+#
+# Vrstvy se skládají za sebou (skeleton receptu, config/.env.common, config/<dir>/.env.common,
+# config/.env.<stage>, config/<dir>/.env.<stage>) a pozdější hodnota přepisuje dřívější - to je
+# záměr. Chyba je:
+#   - stejná proměnná dvakrát v jednom souboru,
+#   - proměnná v pozdější vrstvě se stejnou hodnotou jako ve vrstvě před ní (zbytečná kopie).
+# Obojí dá v .env stejný klíč víckrát a nástroj, který ho čte jinak než Docker Compose
+# (poslední vyhrává), dostane víc hodnot - tak padal composer wrapper na USER= ve dvou vrstvách.
+#
+# Vypisuje jen soubor, řádek a jméno proměnné, hodnotu ne (může být secret).
+# Použití: env-check [worktree|index] - index čte stagnutý obsah (pre-commit).
+set -euo pipefail
+
+source=${1:-worktree}
+case "$source" in
+	worktree|index) ;;
+	*) echo "env-check: zdroj musí být worktree nebo index, ne '$source'" >&2; exit 2 ;;
+esac
+
+files=$(git ls-files --cached --others --exclude-standard -- 'config/.env.*' 'config/*/.env.*' 2>/dev/null | sort -u)
+[ -n "$files" ] || exit 0
+
+read_file() {
+	if [ "$source" = index ]; then git show ":$1" 2>/dev/null || true; else cat "$1" 2>/dev/null || true; fi
+}
+
+has_file() {
+	printf '%s\n' "$files" | grep -qxF "$1"
+}
+
+stages=$(printf '%s\n' "$files" | sed -n 's|^config/\(.*/\)\{0,1\}\.env\.||p' | grep -vxE 'common|skeleton' | sort -u)
+dirs=$(printf '%s\n' "$files" | sed -n 's|^config/\([^/]*\)/\.env\..*|\1|p' | sort -u)
+
+# Řetězce vrstev: kořenový .env a .env každého podadresáře, pro každou stage
+chains=()
+for stage in $stages; do
+	chains+=("config/.env.skeleton config/.env.common config/.env.$stage")
+	for dir in $dirs; do
+		chains+=("config/.env.skeleton config/.env.common config/$dir/.env.common config/.env.$stage config/$dir/.env.$stage")
+	done
+done
+
+# Vstup awk: "<soubor>\t<řádek>\t<obsah>", řetězce oddělené řádkem "--"
+found=$({
+	for chain in "${chains[@]}"; do
+		for file in $chain; do
+			has_file "$file" || continue
+			read_file "$file" | awk -v f="$file" '{ printf "%s\t%d\t%s\n", f, NR, $0 }'
+		done
+		echo "--"
+	done
+} | awk -F '\t' '
+	function value(s) {
+		sub(/^[^=]*=[ \t]*/, "", s); sub(/[ \t\r]+$/, "", s)
+		q = substr(s, 1, 1)
+		if (length(s) >= 2 && (q == "\"" || q == "\047") && substr(s, length(s), 1) == q) s = substr(s, 2, length(s) - 2)
+		return s
+	}
+	$0 == "--" { delete last; delete lastAt; delete lastFile; delete inFile; next }
+	{
+		line = $3
+		if (line !~ /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=/) next
+		name = line; sub(/^[ \t]*(export[ \t]+)?/, "", name); sub(/[ \t]*=.*/, "", name)
+		v = value(line)
+		at = $1 ":" $2
+		if (($1, name) in inFile) {
+			print $1 ": " name " dvakrát v souboru (řádky " inFile[$1, name] " a " $2 ")"
+		}
+		inFile[$1, name] = $2
+		if ((name in last) && last[name] == v && v !~ /^ENC\[/ && lastFile[name] != $1) {
+			print at ": " name " má stejnou hodnotu jako " lastAt[name] " - smazat"
+		}
+		last[name] = v; lastAt[name] = at; lastFile[name] = $1
+	}
+' | sort -u)
+
+if [ -n "$found" ]; then
+	echo "Zdvojené proměnné ve vrstvách config/ (pozdější vrstva má hodnotu přepsat, ne zopakovat):"
+	printf '%s\n' "$found"
+	exit 1
+fi

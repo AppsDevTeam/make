@@ -293,6 +293,16 @@ _secrets-check:
 		printf 'Nezašifrované citlivé hodnoty %s (make secrets-encrypt SECRETS_STAGE=<stage>%s):\n%s\n' "$$where" "$$hint" "$$found"; exit 1; \
 	fi
 
+# Zdvojené proměnné ve vrstvách config/ (.env.skeleton, .env.common, <dir>/.env.common, .env.<stage>,
+# <dir>/.env.<stage>): stejná proměnná dvakrát v jednom souboru, nebo v pozdější vrstvě se stejnou
+# hodnotou jako ve vrstvě před ní. Přepsání jinou hodnotou je záměr a projde. Zdvojený klíč v .env
+# rozbije nástroj, který ho nečte jako Docker Compose (poslední vyhrává) - composer wrapper dostal
+# USER dvakrát. ENV_CHECK_SOURCE jako SECRETS_CHECK_SOURCE (pre-commit čte index).
+ENV_CHECK_SOURCE ?= worktree
+.PHONY: _env-check
+_env-check:
+	@$(ADT_MAKE_SELF)bin/env-check $(ENV_CHECK_SOURCE)
+
 # Gitleaks (známé formáty tokenů a klíčů) nad staged změnami - pokryje i soubory mimo config/
 # (.yarnrc.yml, .npmrc, neon, compose). Bez sítě, repo jen pro čtení, hodnoty v hlášení redigované.
 # secrets-scan totéž nad rozsahem commitů (CI: SECRETS_SCAN_RANGE=<base>..HEAD, prázdný = celá historie).
@@ -385,7 +395,7 @@ _sops-cat:
 # vzniká až tady). `PRE_COMMIT_CHECKS += …` před include nefunguje: `?=` níž by pak už nic
 # nenastavilo a zbyla by jen přidaná kontrola (do 1.13.0 to README radilo).
 PRE_COMMIT_FIX ?= analyse-cs-fix
-PRE_COMMIT_CHECKS_DEFAULT = analyse-cs analyse-sc test-coverage _secrets-check _gitleaks-staged
+PRE_COMMIT_CHECKS_DEFAULT = analyse-cs analyse-sc test-coverage _secrets-check _env-check _gitleaks-staged
 PRE_COMMIT_CHECKS ?= $(PRE_COMMIT_CHECKS_DEFAULT)
 
 # Soubory, které oprava změnila, se musí dostat i do commitu - git commituje index, ne pracovní
@@ -399,6 +409,7 @@ PRE_COMMIT_CHECKS ?= $(PRE_COMMIT_CHECKS_DEFAULT)
 .PHONY: pre-commit
 pre-commit: export PATH := ./vendor/bin:./project/vendor/bin:$(PATH)
 pre-commit: export SECRETS_CHECK_SOURCE := index
+pre-commit: export ENV_CHECK_SOURCE := index
 pre-commit:
 	@diffs() { git diff --name-only | while read -r f; do echo "$$f $$(git diff -- "$$f" | git hash-object --stdin)"; done; }; \
 	before=$$(diffs); \
