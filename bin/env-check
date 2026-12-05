@@ -63,6 +63,9 @@ found=$({
 		line = $3
 		if (line !~ /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=/) next
 		name = line; sub(/^[ \t]*(export[ \t]+)?/, "", name); sub(/[ \t]*=.*/, "", name)
+		# Metadata sops (sops_version, sops_age__list_0__map_recipient ...) má každý zašifrovaný soubor
+		# a do .env se nedostanou - sops decrypt je vynechá
+		if (name ~ /^sops_/) next
 		v = value(line)
 		at = $1 ":" $2
 		if (($1, name) in inFile) {
