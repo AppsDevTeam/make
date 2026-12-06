@@ -1,5 +1,5 @@
-# Makefile kontejnerů (adresář docker/, viz README). Lokálně, v CI a na serveru, kde ho v ~/docker
-# pouští root (`make docker-upd`) - deploy kontejnery nepřestavuje.
+# Makefile kontejnerů (adresář docker/, viz README). Kontejnerové cíle jen lokálně a v CI; na serverech
+# kontejnery staví a přepíná deploy přes `sudo dupd` a root v ~/docker make nespouští (proč u _docker-local-only).
 
 ADT_MAKE_SELF := $(dir $(lastword $(MAKEFILE_LIST)))
 include $(ADT_MAKE_SELF)common.mk
@@ -59,7 +59,8 @@ _docker-upd-no-build: _docker-local-only
 # Kontejnery na serverech spravuje dupd (adt/docker-binaries: `sudo dupd build|up` z účtu
 # projektu, root `dupd -u <projekt> up`, deploy ho volá sám), ne tyhle cíle. ~/docker (makefile,
 # .env, compose, .make/) patří účtu projektu: root, který v něm spustí make nebo docker compose,
-# vykoná kód, který mohl účet upravit - eskalace na roota. Mimo local a ci proto končí chybou.
+# vykoná kód, který mohl účet upravit - eskalace na roota. Mimo local a ci proto končí chybou; před
+# eskalací to nechrání (makefile, .env i ADT_MAKE_DEV pro include root vyhodnotí už při parsování).
 _docker-local-only:
 	@if [ "$(STAGE)" != local ] && [ "$(STAGE)" != ci ]; then \
 		echo "make $(MAKECMDGOALS): na stage $(STAGE) kontejnery spravuje dupd - sudo dupd build && sudo dupd up (root: dupd -u <projekt> up), viz README adt/docker-binaries" >&2; \

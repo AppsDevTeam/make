@@ -8,9 +8,10 @@ declare(strict_types=1);
  *
  * Proč: composer image (appsdevteam/php:*-composer) má COMPOSER_IGNORE_PLATFORM_REQ=ext-*,
  * takže `composer install` chybějící rozšíření nepozná. Runtime image je má z
- * install-composer-extensions (ONBUILD base image, viz docker/php/Dockerfile), jenže na
- * serveru ho přestavuje root (`make docker-upd`), ne deploy. Když release přinese balíček s novým rozšířením a image se
- * nepřestaví, deploy by prošel a aplikace by spadla až za běhu, v kódu, který rozšíření použije.
+ * install-composer-extensions (ONBUILD base image, viz docker/php/Dockerfile) a přestavuje se
+ * zvlášť: lokálně `make docker-upd`, na serveru deploy přes `sudo dupd build` (adt/docker-binaries;
+ * host bez dupd image sám nepřestaví). Když release přinese balíček s novým rozšířením a image ho
+ * nemá, deploy by prošel a aplikace by spadla až za běhu, v kódu, který rozšíření použije.
  * Kontrolu nenahradí ani vendor/composer/platform_check.php: ignorované požadavky vynechává
  * a rozšíření kontroluje jen s "platform-check": true.
  *
@@ -80,7 +81,7 @@ if ($missing) {
 	foreach ($missing as $extension => $sources) {
 		fwrite(STDERR, "  - ext-$extension (" . implode(', ', $sources) . ")\n");
 	}
-	fwrite(STDERR, "Runtime image je potřeba přestavět (make docker-upd), jinak aplikace spadne až za běhu.\n");
+	fwrite(STDERR, "Runtime image je potřeba přestavět (lokálně make docker-upd, na serveru sudo dupd build && sudo dupd up), jinak aplikace spadne až za běhu.\n");
 	exit(1);
 }
 

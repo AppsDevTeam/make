@@ -6,7 +6,8 @@ a načtení tohoto balíčku. Oprava nebo nový cíl se tak dělá jednou tady, 
 projektech.
 
 Není to composer balíček: část cílů běží dřív, než existuje `vendor/` (`make config` na čerstvém
-checkoutu), a `docker/makefile` pouští na serveru root v `~/docker`, kde `vendor/` není vůbec.
+checkoutu), a `docker/makefile` stojí v `docker/` mimo `project/` (na serveru v `~/docker`), kde `vendor/`
+není vůbec.
 Makefile si proto tag stáhne sám (GitHub archiv, `curl` nebo `wget`) do `.make/<verze>/` vedle sebe
 a make se po stažení spustí znovu. Před rozbalením ověří SHA256 archivu proti `ADT_MAKE_SHA256`:
 stažený kód se spouští u vývojářů, v CI i na serverech, takže přepsaný tag nebo převzatý GitHub
@@ -208,7 +209,9 @@ _test-db:
 `docker-up` (na popředí), `docker-upd`, `docker-upd-no-pull`, `docker-down` - **jen na stage `local`
 a `ci`**, jinde končí chybou: na serverech kontejnery spravuje `dupd` (adt/docker-binaries, deploy ho
 volá sám; root `dupd -u <projekt> up`), protože `~/docker` patří účtu projektu a root, který v něm
-spustí make, vykoná jeho kód. Před `up` zastaví služby z `DOCKER_STOP_BEFORE_UP` (default
+spustí make nebo `docker compose`, vykoná jeho kód. Kontrola `_docker-local-only` je až cíl: `docker/makefile`,
+`.env` (i `ADT_MAKE_DEV` pro `include`) a `.make/` root vyhodnotí už při parsování, takže před eskalací
+nechrání - root v `~/docker` make ani `docker compose` nespouští nikdy. Před `up` zastaví služby z `DOCKER_STOP_BEFORE_UP` (default
 `supervisor`, jen pokud ji compose projektu má), aby consumery během přetvoření fronty nepadaly ve
 smyčce. `audit-image` (Trivy `TRIVY_IMAGE` připnutý digestem, `IMAGE`; skenuje archiv z `docker save`, socket Dockeru nedostane). Lokálně porty na `PROJECT_IP` a volitelná sdílená proxy
 adt/local-proxy (`LOCAL_PROXY`, `LOCAL_PROXY_DIR`).
