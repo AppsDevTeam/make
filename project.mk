@@ -453,8 +453,8 @@ sbom-check: sbom
 # Cookie app-debug (ADT\DebugToken z adt/configurator ≥ 7.2): text s expirací a doménou podepíše
 # SSH klíč vývojáře přes ssh-agenta (ssh-keygen -Y sign), privátní klíč z počítače neodejde. Server ho
 # přijme jen od vývojáře s veřejným klíčem v APP_DEVELOPERS a jen z IP, kterou povolí edge proxy
-# (NGINX_PROXY_DEBUG_IPS). Token nejde zneplatnit, jen odebrat celý klíč - proto krátká platnost
-# (configurator ≥ 7.13 přijme nejvýš 30 dní) a jedna doména. Bez DOMAIN první doména PROJECT_URL
+# (NGINX_PROXY_DEBUG_IPS). DAYS nejvýš 366. Token nejde zneplatnit, jen odebrat celý klíč - proto
+# jedna doména. Bez DOMAIN první doména PROJECT_URL
 # serverové stage z config/ (lokální project/.env má lokální doménu), když je jediná;
 # DOMAIN='*' = všechny domény (configurator ≥ 7.13 jen s APP_DEBUG_ANY_HOST=1).
 DEBUG_SSH_KEY ?= $(HOME)/.ssh/id_ed25519.pub
@@ -475,7 +475,7 @@ debug-token:
 		fi; \
 		host=$$domains; echo "DOMAIN=$$host (PROJECT_URL serverové stage v config/)" >&2; \
 	fi; \
-	expiry=$$(( $$(date +%s) + $(or $(DAYS),7) * 86400 )); \
+	expiry=$$(( $$(date +%s) + $(or $(DAYS),365) * 86400 )); \
 	sig=$$($(DEBUG_TOKEN_RUN) message $$expiry "$$host" | ssh-keygen -Y sign -n app-debug -f "$(DEBUG_SSH_KEY)") || { \
 		echo "Podpis selhal - je klíč $(DEBUG_SSH_KEY) v ssh-agentovi? (ssh-add --apple-use-keychain)" >&2; exit 1; }; \
 	printf '%s\n' "$$sig" | $(DEBUG_TOKEN_RUN) token $$expiry "$$host"

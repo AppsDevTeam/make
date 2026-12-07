@@ -137,7 +137,7 @@ cílů musí sedět s receptem.
 | `test-suite SUITE=<S> [SHARD=i/N]` | jedna suita nebo její část (po celých Cestech, `bin/test-shard-files`) |
 | `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | |
 | `audit`, `sbom`, `sbom-check` | composer + yarn audit, CycloneDX SBOM pro projekty pod CRA |
-| `debug-token [DOMAIN=<host>] [DAYS=7]` | cookie `app-debug` pro debug režim na serveru (adt/configurator ≥ 7.2, README tam): podpis SSH klíčem `DEBUG_SSH_KEY` (výchozí `~/.ssh/id_ed25519.pub`, přes ssh-agenta). Od 1.24 výchozí platnost 7 dní (dřív 365; configurator ≥ 7.13 přijme nejvýš 30) a bez `DOMAIN` první doména `PROJECT_URL` serverové stage z `config/.env.<stage>` / `config/*/.env.<stage>` (mimo `local` a `ci`), když je jediná - jinak cíl doménu vyžádá. `DOMAIN='*'` = všechny domény (dřív výchozí; configurator ≥ 7.13 ho přijme jen s `APP_DEBUG_ANY_HOST=1`) |
+| `debug-token [DOMAIN=<host>] [DAYS=365]` | cookie `app-debug` pro debug režim na serveru (adt/configurator ≥ 7.2, README tam): podpis SSH klíčem `DEBUG_SSH_KEY` (výchozí `~/.ssh/id_ed25519.pub`, přes ssh-agenta). Od 1.24 bez `DOMAIN` první doména `PROJECT_URL` serverové stage z `config/.env.<stage>` / `config/*/.env.<stage>` (mimo `local` a `ci`), když je jediná - jinak cíl doménu vyžádá. `DOMAIN='*'` = všechny domény (dřív výchozí; configurator ≥ 7.13 ho přijme jen s `APP_DEBUG_ANY_HOST=1`) |
 
 ### Migrace
 
