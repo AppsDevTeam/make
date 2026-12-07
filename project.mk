@@ -451,16 +451,31 @@ sbom-check: sbom
 # Debug režim na serverech
 
 # Cookie app-debug (ADT\DebugToken z adt/configurator ≥ 7.2): text s expirací a doménou podepíše
-# SSH klíč vývojáře přes ssh-agenta (ssh-keygen -Y sign), privátní klíč z počítače neodejde. Bez DOMAIN
-# platí pro všechny domény, DAYS nejvýš 366. Server ho přijme jen od vývojáře s veřejným klíčem
-# v APP_DEVELOPERS a jen z IP, kterou povolí edge proxy (NGINX_PROXY_DEBUG_IPS).
+# SSH klíč vývojáře přes ssh-agenta (ssh-keygen -Y sign), privátní klíč z počítače neodejde. Server ho
+# přijme jen od vývojáře s veřejným klíčem v APP_DEVELOPERS a jen z IP, kterou povolí edge proxy
+# (NGINX_PROXY_DEBUG_IPS). Token nejde zneplatnit, jen odebrat celý klíč - proto krátká platnost
+# (configurator ≥ 7.13 přijme nejvýš 30 dní) a jedna doména. Bez DOMAIN první doména PROJECT_URL
+# serverové stage z config/ (lokální project/.env má lokální doménu), když je jediná;
+# DOMAIN='*' = všechny domény (configurator ≥ 7.13 jen s APP_DEBUG_ANY_HOST=1).
 DEBUG_SSH_KEY ?= $(HOME)/.ssh/id_ed25519.pub
 DEBUG_TOKEN_RUN = docker run --rm -i --network none --entrypoint php \
 	-v $(CURDIR)/vendor/adt/configurator:/configurator:ro appsdevteam/php:$(PHP_IMAGE)-composer /configurator/bin/debug-token
 .PHONY: debug-token
 debug-token:
 	@[ -f vendor/adt/configurator/bin/debug-token ] || { echo "Chybí adt/configurator ≥ 7.2 ve vendor/ - make init" >&2; exit 1; }
-	@host='$(or $(DOMAIN),*)'; expiry=$$(( $$(date +%s) + $(or $(DAYS),365) * 86400 )); \
+	@host='$(DOMAIN)'; \
+	if [ -z "$$host" ]; then \
+		domains=$$(for f in ../config/.env.* ../config/*/.env.*; do \
+			[ -f "$$f" ] || continue; \
+			case "$${f##*/.env.}" in (common|skeleton|local|ci) continue ;; esac; \
+			sed -n "s/^PROJECT_URL=[\"']*\([^,\"' ]*\).*/\1/p" "$$f" | grep -v '^ENC\[' | head -1; \
+		done | sort -u); \
+		if [ "$$(printf '%s\n' "$$domains" | grep -c .)" != 1 ]; then \
+			echo "Zadej DOMAIN=<doména>$${domains:+ (PROJECT_URL serverových stage v config/: $$(echo $$domains))}, DOMAIN='*' = všechny domény" >&2; exit 1; \
+		fi; \
+		host=$$domains; echo "DOMAIN=$$host (PROJECT_URL serverové stage v config/)" >&2; \
+	fi; \
+	expiry=$$(( $$(date +%s) + $(or $(DAYS),7) * 86400 )); \
 	sig=$$($(DEBUG_TOKEN_RUN) message $$expiry "$$host" | ssh-keygen -Y sign -n app-debug -f "$(DEBUG_SSH_KEY)") || { \
 		echo "Podpis selhal - je klíč $(DEBUG_SSH_KEY) v ssh-agentovi? (ssh-add --apple-use-keychain)" >&2; exit 1; }; \
 	printf '%s\n' "$$sig" | $(DEBUG_TOKEN_RUN) token $$expiry "$$host"
