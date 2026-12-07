@@ -213,5 +213,10 @@ spustí make nebo `docker compose`, vykoná jeho kód. Kontrola `_docker-local-o
 `.env` (i `ADT_MAKE_DEV` pro `include`) a `.make/` root vyhodnotí už při parsování, takže před eskalací
 nechrání - root v `~/docker` make ani `docker compose` nespouští nikdy. Před `up` zastaví služby z `DOCKER_STOP_BEFORE_UP` (default
 `supervisor`, jen pokud ji compose projektu má), aby consumery během přetvoření fronty nepadaly ve
-smyčce. `audit-image` (Trivy `TRIVY_IMAGE` připnutý digestem, `IMAGE`; skenuje archiv z `docker save`, socket Dockeru nedostane). Lokálně porty na `PROJECT_IP` a volitelná sdílená proxy
+smyčce. `audit-image` (Trivy `TRIVY_IMAGE` připnutý digestem; skenuje archiv z `docker save`, socket Dockeru nedostane):
+od 1.24 bez `IMAGE` všechny image služeb compose projektu (`docker compose config --images` pro `STAGE` -
+php, nginx, databáze, broker, playwright ...; dřív jen `$(PROJECT_NAME)-php:latest`), image se stejným ID
+jednou, chybějící stáhne (image ze `build:` musí být postavený); doběhne přes všechny a selže, když
+některý neprošel. `IMAGE=<image> [<image> ...]` skenuje jen ty (CI: image z registry). Cíl teď může
+selhat i tam, kde dřív prošel - nález v nginx nebo databázi se řeší novější verzí image v compose. Lokálně porty na `PROJECT_IP` a volitelná sdílená proxy
 adt/local-proxy (`LOCAL_PROXY`, `LOCAL_PROXY_DIR`).

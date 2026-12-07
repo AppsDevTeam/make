@@ -74,25 +74,44 @@ _docker-local-only:
 # `make audit` řeší závislosti aplikace (composer/yarn), tenhle cíl to, co je v image.
 # --ignore-unfixed: hlásí jen to, na co existuje oprava, tedy akceschopné nálezy.
 # Když cíl začne padat, řeší se to v Dockerfile (nebo novější verzí base image), ne výjimkou.
-# IMAGE lze přepsat: make audit-image IMAGE=$CI_REGISTRY_IMAGE/php:master
-IMAGE ?= $(PROJECT_NAME)-php:latest
+# Bez IMAGE všechny image služeb compose projektu (`config --images`: php, nginx, databáze, broker,
+# playwright ...) - dřív jen PHP a zastaralý nginx nikdo neskenoval. Image se stejným ID se skenuje
+# jednou, chybějící se stáhne. Doběhne přes všechny a selže na konci, když některý neprošel.
+# IMAGE skenuje jen zadané (oddělené mezerou): make audit-image IMAGE=$CI_REGISTRY_IMAGE/php:master
+IMAGE ?=
 # Pevná verze a digest (plovoucí latest by do auditu podstrčil cokoli). Trivy nedostane socket
 # Dockeru (s ním by měl root nad celým hostem) - skenuje archiv z `docker save`, jen pro čtení.
 # Archiv v adresáři projektu, ne v /tmp: v CI démon běží v dind službě a /tmp jobu nevidí.
 TRIVY_IMAGE ?= aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 audit-image:
-	@tmp=$$(mktemp -d "$(CURDIR)/.audit-image.XXXXXX"); trap 'rm -rf "$$tmp"' EXIT; \
-	docker save $(IMAGE) -o "$$tmp/image.tar" && chmod -R a+rX "$$tmp" && \
-	docker run --rm \
-		-v "$$tmp/image.tar:/image.tar:ro" \
-		-v trivy-cache:/root/.cache \
-		$(TRIVY_IMAGE) image \
-		--input /image.tar \
-		--scanners vuln \
-		--severity HIGH,CRITICAL \
-		--ignore-unfixed \
-		--skip-version-check \
-		--exit-code 1
+	@images='$(IMAGE)'; [ -n "$$images" ] || images=$$($(DOCKER_COMPOSE) config --images | sort -u) || exit 1; \
+	[ -n "$$images" ] || { echo "audit-image: compose projektu nemá žádný image" >&2; exit 1; }; \
+	tmp=$$(mktemp -d "$(CURDIR)/.audit-image.XXXXXX"); trap 'rm -rf "$$tmp"' EXIT; \
+	ids=; failed=; \
+	for image in $$images; do \
+		if ! docker image inspect "$$image" >/dev/null 2>&1 && ! docker pull -q "$$image" >/dev/null; then \
+			echo "audit-image: $$image není lokálně a nejde stáhnout (image ze build: - make docker-upd)" >&2; \
+			failed="$$failed $$image"; continue; \
+		fi; \
+		id=$$(docker image inspect -f '{{.Id}}' "$$image"); \
+		case " $$ids " in (*" $$id "*) echo "== $$image: stejný image jako některý výše"; continue ;; esac; \
+		ids="$$ids $$id"; \
+		echo "== $$image"; \
+		docker save "$$image" -o "$$tmp/image.tar" && chmod -R a+rX "$$tmp" && \
+		docker run --rm \
+			-v "$$tmp/image.tar:/image.tar:ro" \
+			-v trivy-cache:/root/.cache \
+			$(TRIVY_IMAGE) image \
+			--input /image.tar \
+			--scanners vuln \
+			--severity HIGH,CRITICAL \
+			--ignore-unfixed \
+			--skip-version-check \
+			--exit-code 1 \
+		|| failed="$$failed $$image"; \
+		rm -f "$$tmp/image.tar"; \
+	done; \
+	[ -z "$$failed" ] || { echo "audit-image: nálezy nebo chyba v:$$failed" >&2; exit 1; }
 
 ################################################################################
 # HELPERS
