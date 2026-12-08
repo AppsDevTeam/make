@@ -433,19 +433,17 @@ pre-commit:
 ################################################################################
 # Release
 
-# Verze vRRRR.M.N (rok, měsíc od 1, pořadí releasu v měsíci od 1). Release notes dopíše Claude:
-# s ANTHROPIC_API_KEY přes API (bin/release-notes.py - CI, adt/ci po publishi vydá tag a GitLab
-# Release), jinak claude CLI (skill /release-notes projektu). `make release` je lokální varianta
+# Verze vRRRR.M.N (rok, měsíc od 1, pořadí releasu v měsíci od 1). Release notes píše bin/release-notes.py:
+# claude CLI (lokálně), jinak s ANTHROPIC_API_KEY Claude API (CI - adt/ci po publishi vydá tag a GitLab
+# Release), jinak $EDITOR s kostrou záznamu. Zadání je vestavěné, projekt ho nahradí souborem
+# v RELEASE_NOTES_PROMPT. `make release` je lokální varianta
 # bez CD: notes, u projektu pod CRA (existuje project/sbom/) SBOM, po odsouhlasení commit, tag
 # a push. Deploy zůstává samostatný krok.
 #
 # Remote se bere z upstreamu aktuální větve: v odvozeném projektu je to origin, v repu samotného
 # sandboxu sandbox (origin tam není, jen by duplikoval stejnou URL).
-#
-# USER=$(id -un) u claude: `.env` obsahuje USER=<uid> pro Docker a `export` v makefilu projektu
-# ho protlačí do všech podprocesů. Claude pak hledá přihlášení pod účtem "501" a hlásí "Not logged in".
-# Přihlašovací jméno mu proto vrátíme jen pro tenhle příkaz.
 RELEASE_NOTES ?= docs/release-notes.md
+RELEASE_NOTES_PROMPT ?=
 RELEASE_NOTES_MODEL ?= claude-opus-5-5
 # Příští verze: tagy v aktuálním měsíci + 1 (před voláním git fetch --tags)
 define release_version
@@ -458,14 +456,9 @@ release-version:
 # make release-notes [VERSION=vRRRR.M.N] - jen záznam do RELEASE_NOTES, bez commitu
 release-notes:
 	@set -e; VERSION=$${VERSION:-$$($(release_version))}; \
-	if [ -n "$$ANTHROPIC_API_KEY" ]; then \
-		python3 $(ADT_MAKE_SELF)bin/release-notes.py "$$VERSION" "$(RELEASE_NOTES)" "$(RELEASE_NOTES_MODEL)"; \
-	else \
-		command -v claude >/dev/null || { echo "claude CLI není nainstalované (nebo nastav ANTHROPIC_API_KEY)"; exit 1; }; \
-		USER=$$(id -un) claude -p "/release-notes $$VERSION $(RELEASE_NOTES)" --allowedTools "Edit($(RELEASE_NOTES))"; \
-		changed=$$(git status --porcelain | grep -v " $(RELEASE_NOTES)$$" || true); \
-		[ -z "$$changed" ] || { printf 'Claude změnil i jiné soubory než $(RELEASE_NOTES) - zkontroluj:\n%s\n' "$$changed" >&2; exit 1; }; \
-	fi
+	RELEASE_NOTES_PROMPT="$(RELEASE_NOTES_PROMPT)" python3 $(ADT_MAKE_SELF)bin/release-notes.py "$$VERSION" "$(RELEASE_NOTES)" "$(RELEASE_NOTES_MODEL)"; \
+	changed=$$(git status --porcelain | grep -v " $(RELEASE_NOTES)$$" || true); \
+	[ -z "$$changed" ] || { printf 'Release notes změnily i jiné soubory než $(RELEASE_NOTES) - zkontroluj:\n%s\n' "$$changed" >&2; exit 1; }
 
 release:
 	@git diff --quiet && git diff --cached --quiet || { echo "Working tree není čistý - commitni nebo stashni změny."; exit 1; }

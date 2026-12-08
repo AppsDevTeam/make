@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
-"""Dopíše záznam nové verze do release notes (docs/release-notes.md) přes Claude API.
+"""Dopíše záznam nové verze do release notes (docs/release-notes.md).
 
     release-notes.py <verze> <soubor release notes> [<model>]
 
-Totéž, co lokálně dělá skill /release-notes přes claude CLI (`make release`), jen bez CLI
-a bez přihlášení - pro CI (adt/ci: publish stage vydá tag a GitLab Release). Potřebuje
-ANTHROPIC_API_KEY v prostředí.
+Kdo záznam napíše, v tomhle pořadí:
+  1. claude CLI (Claude Code, přihlášení vývojáře) - lokálně vždy, i s ANTHROPIC_API_KEY v prostředí,
+     ať se omylem neplatí API
+  2. Claude API s ANTHROPIC_API_KEY - CI (adt/ci: publish stage vydá tag a GitLab Release), kde
+     přihlášený Claude Code není
+  3. nikdo: do souboru se vloží kostra záznamu, vypíšou se commity a otevře se $EDITOR
 
-Zadání bere ze skillu projektu `.claude/commands/release-notes.md` (bez YAML hlavičky, `$1`
-= verze, `$2` = soubor release notes), když ho projekt nemá, z vestavěného zadání níže (stejný formát jako sandbox).
-Model dostane commity od posledního tagu (zprávy, těla, změněné soubory) a začátek
-dosavadních release notes kvůli stylu; vrátí jen nový záznam, skript ho vloží za oddělovač
-`---` pod blok „Schéma verzování" (nad nejnovější záznam). Soubor bez oddělovače dostane
-záznam na konec, chybějící soubor se založí s hlavičkou.
+Zadání je vestavěné (DEFAULT_PROMPT, `$1` = verze, `$2` = soubor), projekt ho může nahradit
+souborem v RELEASE_NOTES_PROMPT (YAML hlavička se zahodí). Claude dostane commity od posledního tagu
+(zprávy, těla, změněné soubory) a začátek dosavadních release notes kvůli stylu; vrátí jen nový
+záznam, skript ho vloží za oddělovač `---` pod blok „Schéma verzování" (nad nejnovější záznam).
+Soubor bez oddělovače dostane záznam na konec, chybějící soubor se založí s hlavičkou.
 """
 
 import datetime
 import json
 import os
+import pwd
+import shutil
 import re
 import subprocess
 import sys
@@ -90,19 +94,25 @@ def die(message):
 
 
 def load_prompt(version, path_notes):
-    path = '.claude/commands/release-notes.md'
+    path = os.environ.get('RELEASE_NOTES_PROMPT', '')
     text = DEFAULT_PROMPT
-    if os.path.exists(path):
+    if path:
+        if not os.path.exists(path):
+            die(f'RELEASE_NOTES_PROMPT={path} neexistuje')
         with open(path, encoding='utf-8') as f:
             text = f.read()
         text = re.sub(r'\A---\n.*?\n---\n', '', text, count=1, flags=re.S)
     return text.replace('$1', version).replace('$2', path_notes)
 
 
-def git_context():
+def git_range():
     last = sh('git', 'describe', '--tags', '--abbrev=0', '--match', 'v*', check=False).strip()
     # první release bez tagu: celá historie by byla na stovky commitů, bere se posledních 50
-    rng = [f'{last}..HEAD'] if last else ['HEAD', '-n', '50']
+    return last, ([f'{last}..HEAD'] if last else ['HEAD', '-n', '50'])
+
+
+def git_context():
+    last, rng = git_range()
     log = sh('git', 'log', *rng, '--no-merges', '--date=short',
              '--pretty=format:commit %h (%ad, %an)%n%s%n%n%b%n--')
     stat = sh('git', 'log', *rng, '--no-merges', '--stat=120', '--pretty=format:commit %h')
@@ -141,14 +151,42 @@ def call_api(model, system, user):
     if data.get('stop_reason') == 'max_tokens':
         die('odpověď Claude API je useknutá (max_tokens)')
     text = ''.join(b.get('text', '') for b in data.get('content', []) if b.get('type') == 'text')
+    usage = data.get('usage', {})
+    print(f'release-notes: API {model}, tokeny in {usage.get("input_tokens")} / out {usage.get("output_tokens")}',
+          file=sys.stderr)
+    return clean_entry(text)
+
+
+def call_cli(model, system, user):
+    # USER=<uid> z .env projektu (make ho exportuje) by claude hledal přihlášení pod účtem "501"
+    env = dict(os.environ, USER=pwd.getpwuid(os.getuid()).pw_name)
+    # bez nástrojů: kontext (commity, soubor) dostane v zadání, vrátí jen text záznamu
+    result = subprocess.run(
+        ['claude', '-p', '--model', model, '--append-system-prompt', system,
+         '--disallowedTools', 'Bash Edit Write NotebookEdit Read Glob Grep WebFetch WebSearch Task'],
+        input=user, capture_output=True, text=True, env=env)
+    if result.returncode != 0:
+        die(f'claude CLI skončilo kódem {result.returncode}: {(result.stderr or result.stdout)[:2000]}')
+    print(f'release-notes: claude CLI {model}', file=sys.stderr)
+    return clean_entry(result.stdout)
+
+
+def clean_entry(text):
     text = text.strip()
     text = re.sub(r'\A```(?:markdown|md)?\n(.*)\n```\Z', r'\1', text, flags=re.S).strip()
     if not text.startswith('## '):
         die(f'odpověď nezačíná záznamem `## <verze>`:\n{text[:500]}')
-    usage = data.get('usage', {})
-    print(f'release-notes: {model}, tokeny in {usage.get("input_tokens")} / out {usage.get("output_tokens")}',
-          file=sys.stderr)
     return text
+
+
+def write_by_hand(path, version, today, log):
+    if not sys.stdin.isatty():
+        die('není claude CLI ani ANTHROPIC_API_KEY a bez terminálu nejde otevřít editor')
+    insert_entry(path, f'## {version} ({today.day}.{today.month}.{today.year})\n\n**Oblast:**\n- …')
+    print(f'release-notes: bez Clauda - kostra záznamu je v {path}, doplň ho. Commity od posledního tagu:\n',
+          file=sys.stderr)
+    print(sh('git', 'log', *log, '--no-merges', '--pretty=format:  %h %s'), file=sys.stderr)
+    subprocess.run([os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'vi', path], check=True)
 
 
 def insert_entry(path, entry):
@@ -180,8 +218,12 @@ def main():
         head = '\n'.join(existing.splitlines()[:160])
     else:
         head = '(soubor zatím neexistuje, založí se s hlavičkou)'
-    last, log, stat = git_context()
     today = datetime.date.today()
+    claude = shutil.which('claude')
+    if not claude and not os.environ.get('ANTHROPIC_API_KEY'):
+        write_by_hand(path, version, today, git_range()[1])
+        return
+    last, log, stat = git_context()
     user = (
         f'{load_prompt(version, path)}\n\n'
         f'Dnešní datum: {today.day}.{today.month}.{today.year}\n'
@@ -190,7 +232,7 @@ def main():
         f'## Změněné soubory po commitech\n\n{stat}\n\n'
         f'## Začátek dosavadního souboru {path} (drž se stylu záznamů)\n\n{head}\n'
     )
-    entry = call_api(model, SYSTEM, user)
+    entry = call_cli(model, SYSTEM, user) if claude else call_api(model, SYSTEM, user)
     insert_entry(path, entry)
     print(entry)
 
