@@ -236,8 +236,10 @@ secrets-scan:
 playwright-restart:
 	@docker ps --format '{{.Names}}' | grep '^$(PROJECT_NAME)_playwright' | xargs -r docker restart
 
-# Další makefily s cíli navíc (vrstva nad adt/make) - před end.mk, argumenty za -- musí platit i pro ně
-ADT_MAKE_EXTEND ?=
+# Další makefily s cíli navíc (vrstva nad adt/make) - před end.mk, argumenty za -- musí platit i pro ně.
+# Výchozí = rozšíření uživatele ADT_MAKE_USER_DIR/root.mk, když existuje (projekt o něm neví)
+ADT_MAKE_USER_DIR ?= $(HOME)/.config/adt-make
+ADT_MAKE_EXTEND ?= $(wildcard $(ADT_MAKE_USER_DIR)/root.mk)
 unexport ADT_MAKE_EXTEND
 -include $(ADT_MAKE_EXTEND)
 

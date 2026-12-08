@@ -425,8 +425,10 @@ sbom-check: sbom
 
 ################################################################################
 
-# Další makefily s cíli navíc (vrstva nad adt/make) - před end.mk, argumenty za -- musí platit i pro ně
-ADT_MAKE_EXTEND ?=
+# Další makefily s cíli navíc (vrstva nad adt/make) - před end.mk, argumenty za -- musí platit i pro ně.
+# Výchozí = rozšíření uživatele ADT_MAKE_USER_DIR/project.mk, když existuje (projekt o něm neví)
+ADT_MAKE_USER_DIR ?= $(HOME)/.config/adt-make
+ADT_MAKE_EXTEND ?= $(wildcard $(ADT_MAKE_USER_DIR)/project.mk)
 unexport ADT_MAKE_EXTEND
 -include $(ADT_MAKE_EXTEND)
 
