@@ -115,6 +115,8 @@ _env-unlocked:
 	@# výše jako podřetězec (STAGE=dev zkopíruje i default.csob-dev.ini); zůstane jen aktuální
 	@find docker/php/usr/local/etc/php/conf.d -name 'default.*.ini' ! -name 'default.$(STAGE).ini' -delete 2>/dev/null || true
 
+	@# Poslední vrstva: config/[<dir>/].env.<stage>.secrets (gitignore) se skutečnými hodnotami vývojáře -
+	@# v gitu jsou pro local a ci jen dummy hodnoty (projekt se rozjede bez klíčů), poslední výskyt vyhrává.
 	@# Skládá se do dočasného souboru - když SOPS neumí některou vrstvu rozšifrovat,
 	@# zůstane stávající .env nedotčený místo aby se useknul na půlce. Dočasný soubor obsahuje
 	@# rozšifrované secrets a v gitignore projektu není: mktemp (0600) a smazání i při pádu nebo Ctrl+C.
@@ -124,6 +126,7 @@ _env-unlocked:
 	tmp=$$(mktemp .env.tmp.XXXXXX); \
 	{ $(if $(wildcard config/.env.skeleton),cat config/.env.skeleton; printf '\n\n';) cat config/.env.common; } > $$tmp; \
 	printf '\n\n' >> $$tmp && $(SUBMAKE) _sops-cat FILE=config/.env.$(STAGE) >> $$tmp; \
+	if [ -f config/.env.$(STAGE).secrets ]; then printf '\n\n' >> $$tmp && cat config/.env.$(STAGE).secrets >> $$tmp; fi; \
 	mv -f $$tmp .env
 
 	@set -e; umask 077; tmp=; trap 'rm -f "$$tmp"' EXIT; trap 'exit 1' INT TERM HUP; \
@@ -133,6 +136,9 @@ _env-unlocked:
 		printf '\n\n' >> $$tmp && cat config/$$dir/.env.common >> $$tmp; \
 		printf '\n\n' >> $$tmp && $(SUBMAKE) _sops-cat FILE=config/.env.$(STAGE) >> $$tmp; \
 		printf '\n\n' >> $$tmp && $(SUBMAKE) _sops-cat FILE=config/$$dir/.env.$(STAGE) >> $$tmp; \
+		for f in config/.env.$(STAGE).secrets config/$$dir/.env.$(STAGE).secrets; do \
+			if [ -f "$$f" ]; then printf '\n\n' >> $$tmp && cat "$$f" >> $$tmp; fi; \
+		done; \
 		mv -f $$tmp $$dir/.env; \
 	done
 
@@ -255,7 +261,8 @@ _secrets-stage-check:
 
 # Kontrola citlivých hodnot - projíždí SOPS_CHECK_FILES bez ohledu na SECRETS_STAGE, řádek
 # po řádku: proměnná s citlivým jménem (SECRETS_KEYS, bez ohledu na velikost písmen, i s `export `
-# a mezerami kolem `=`) a neprázdnou hodnotou musí mít hodnotu ENC[...] (celou, volitelně v uvozovkách).
+# a mezerami kolem `=`) a neprázdnou hodnotou musí mít hodnotu ENC[...] (celou, volitelně v uvozovkách),
+# nebo zjevně nefunkční `dummy-…` (local a ci jsou v gitu čitelné, skutečné hodnoty jsou v .secrets mimo git).
 # Posuzuje se hodnota za prvním `=`, ne celý řádek - `HESLO=plain # =ENC[` jinak prošlo.
 # SECRETS_CHECK_SOURCE: `worktree` (default, ruční spuštění před stagnutím) čte pracovní adresář,
 # `index` (nastavuje cíl pre-commit) obsah z indexu (git show :<soubor>) - git commituje index,
@@ -285,7 +292,7 @@ _secrets-check:
 				v = line; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t\r]+$$/, "", v); \
 				q = substr(v, 1, 1); \
 				if (length(v) >= 2 && (q == "\"" || q == "\047") && substr(v, length(v), 1) == q) v = substr(v, 2, length(v) - 2); \
-				if (v != "" && v !~ /^ENC\[[^]]*\]$$/) print name; \
+				if (v != "" && v !~ /^ENC\[[^]]*\]$$/ && v !~ /^dummy-/) print name; \
 			}' \
 			$(if $(SECRETS_ALLOW),| grep -vxE '$(SECRETS_ALLOW)') | sed "s|^|$$file: |"; \
 	done); \
