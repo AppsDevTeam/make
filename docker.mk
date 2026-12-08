@@ -9,7 +9,7 @@ DOCKER_COMPOSE ?= docker compose -f docker-compose.yml -f docker-compose.$(STAGE
 # Sdílená Traefik proxy (adt/local-proxy) je lokálně volitelná. Když běží nebo je naklonovaná
 # (hledá se v ~, případně LOCAL_PROXY_DIR=<cesta>), jde HTTP/HTTPS přes ni podle domény
 # (docker-compose.local-proxy.yml); jinak nginx publikuje 80/443 sám na PROJECT_IP.
-# LOCAL_PROXY=1 / LOCAL_PROXY=0 volbu vynutí (make config-claude dává izolované instanci 0).
+# LOCAL_PROXY=1 / LOCAL_PROXY=0 volbu vynutí (izolovaná druhá instance má 0).
 # Proměnné jsou `:=` - `export` na začátku souboru by jinak `find` pouštěl u každého řádku
 # receptu. `find` běží, jen když proxy neběží, cesta není zadaná a proxy není vypnutá.
 ifeq ($(STAGE),local)
