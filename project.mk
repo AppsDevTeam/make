@@ -32,14 +32,11 @@ CS_PATHS ?= app tests
 PHPSTAN_PATHS ?= app
 PHPSTAN_ARGS ?= -vvv --memory-limit 2G
 
-.PHONY: analyse analyse-cs analyse-cs-fix analyse-sc
+.PHONY: analyse analyse-cs analyse-sc
 analyse: analyse-cs analyse-sc
 
 analyse-cs:
 	phpcs -n --standard=ruleset.xml --extensions=php $(CS_PATHS)
-
-analyse-cs-fix:
-	phpcbf -n --standard=ruleset.xml --extensions=php $(CS_PATHS)
 
 analyse-sc:
 	phpstan analyze $(PHPSTAN_PATHS) $(PHPSTAN_ARGS)
@@ -47,19 +44,13 @@ analyse-sc:
 ################################################################################
 # Sestavení
 
-# Skript package.json pro `make watch` (sandbox: dev = vite dev server)
-YARN_WATCH ?= dev
-
-.PHONY: build watch checkout _prepare clear init _install _clear-autoload _clear-opcache _clear-temp
+.PHONY: build checkout _prepare clear init _install _clear-autoload _clear-opcache _clear-temp
 build:
 	@if [ "$(STAGE)" = 'local' ]; then \
 		$(YARN) build:dev ;\
 	else \
 		$(YARN) build ;\
 	fi
-
-watch:
-	$(YARN) $(YARN_WATCH)
 
 checkout: _prepare migrations
 
@@ -166,7 +157,7 @@ define for_each_project
 	); rc=$$?; [ $$rc = 0 ] || exit $$rc; done
 endef
 
-.PHONY: migrations migrations-before migrations-after migrations-diff reload-consumers _migrations-run _migrations-deploy
+.PHONY: migrations migrations-before migrations-after reload-consumers _migrations-run _migrations-deploy
 migrations:
 ifeq ($(MIGRATIONS_ENABLED),1)
 	@$(MAKE) --no-print-directory migrations-before
@@ -224,11 +215,6 @@ _migrations-deploy:
 		rm -f $(MIGRATIONS_FILE) ;\
 	fi
 
-# Argumenty migrations:diff navíc, např. --filter-expression pro tabulky mimo entity projektu
-MIGRATIONS_DIFF_ARGS ?=
-migrations-diff:
-	$(APP) migrations:diff --allow-empty-diff $(MIGRATIONS_DIFF_ARGS)
-
 # Deploy ho volá v údržbě těsně před migracemi: až MIGRATIONS_KILL_WAIT sekund počká, než consumery
 # dodělají rozpracovaný job, a pak zabije ostatní spojení DB uživatele (dbal:kill-sessions
 # z adt/doctrine-components), aby DDL na Galeře nenarazilo na zámky běžící aplikace.
@@ -275,7 +261,7 @@ DB_COLLATION ?= utf8mb4_unicode_ci
 # Výchozí schéma (dump), na které db-recreate pustí migrace - prázdné = migrace od nuly
 DB_DUMP ?=
 
-.PHONY: db-recreate db-dump _db-recreate
+.PHONY: db-recreate _db-recreate
 # Smaže a znovu založí databázi každého projektu z PROJECTS (jen jednu: PROJECTS=<p>), nalije
 # DB_DUMP a domigruje. Testovací databáze: APP_TEST=1.
 db-recreate:
@@ -297,16 +283,6 @@ else
 	$(if $(DB_DUMP),@$(MYSQL_ROOT) '$(DB_NAME)' < $(DB_DUMP))
 endif
 	$(if $(filter 1,$(MIGRATIONS_ENABLED)),@$(MIGRATIONS))
-
-# Přepíše DB_DUMP schématem databáze DB_NAME (jednoho projektu: APP_ENV=project/<p>). Postgres bez
-# vlastníků a práv - db-recreate ho nalévá pod uživatelem aplikace, objekty pak patří jemu.
-db-dump:
-	@[ -n "$(DB_DUMP)" ] || { echo 'db-dump potřebuje DB_DUMP' >&2; exit 1; }
-ifeq ($(DB_ENGINE),postgres)
-	$(PG_EXEC) pg_dump -U postgres --no-owner --no-privileges '$(DB_NAME)' > $(DB_DUMP)
-else
-	$(MYSQL_ROOT_EXEC) mysqldump -uroot '$(DB_NAME)' > $(DB_DUMP)
-endif
 
 ################################################################################
 # Testy (Codeception)
@@ -418,7 +394,7 @@ audit:
 	exit 1
 
 # SBOM (Software Bill of Materials) - CycloneDX, jen pro projekty pod CRA. Commitnutý adresář
-# sbom/ je zároveň přepínač: když existuje, `make release` SBOM přegeneruje a CI ho na tagu
+# sbom/ je zároveň přepínač: když existuje, release SBOM přegeneruje a CI ho na tagu
 # kontroluje a audit v CI blokuje.
 # Výstup je reprodukovatelný (bez timestampů a náhodných UUID):
 #   - COMPOSER_ROOT_VERSION: root verze nezávislá na stavu gitu (CI má detached HEAD)
@@ -448,37 +424,10 @@ sbom-check: sbom
 	fi
 
 ################################################################################
-# Debug režim na serverech
 
-# Cookie app-debug (ADT\DebugToken z adt/configurator ≥ 7.2): text s expirací a doménou podepíše
-# SSH klíč vývojáře přes ssh-agenta (ssh-keygen -Y sign), privátní klíč z počítače neodejde. Server ho
-# přijme jen od vývojáře s veřejným klíčem v APP_DEVELOPERS a jen z IP, kterou povolí edge proxy
-# (NGINX_PROXY_DEBUG_IPS). DAYS nejvýš 366. Token nejde zneplatnit, jen odebrat celý klíč - proto
-# jedna doména. Bez DOMAIN doména PROJECT_URL serverové stage z config/ (lokální project/.env má
-# lokální doménu), jen když je jediná: s víc doménami (víc stage nebo PROJECT_URL s čárkou) cíl
-# chce DOMAIN - první doména často není ta, na které se ladí (eshop, sobitpokladna).
-# DOMAIN='*' = všechny domény (configurator ≥ 7.13 jen s APP_DEBUG_ANY_HOST=1).
-DEBUG_SSH_KEY ?= $(HOME)/.ssh/id_ed25519.pub
-DEBUG_TOKEN_RUN = docker run --rm -i --network none --entrypoint php \
-	-v $(CURDIR)/vendor/adt/configurator:/configurator:ro appsdevteam/php:$(PHP_IMAGE)-composer /configurator/bin/debug-token
-.PHONY: debug-token
-debug-token:
-	@[ -f vendor/adt/configurator/bin/debug-token ] || { echo "Chybí adt/configurator ≥ 7.2 ve vendor/ - make init" >&2; exit 1; }
-	@host='$(DOMAIN)'; \
-	if [ -z "$$host" ]; then \
-		domains=$$(for f in ../config/.env.* ../config/*/.env.*; do \
-			[ -f "$$f" ] || continue; \
-			case "$${f##*/.env.}" in (common|skeleton|local|ci) continue ;; esac; \
-			sed -n 's/^PROJECT_URL=//p' "$$f" | tail -1 | tr -d "\"' " | grep -v '^ENC\[' | tr ',' '\n'; \
-		done | grep . | sort -u); \
-		if [ "$$(printf '%s\n' "$$domains" | grep -c .)" != 1 ]; then \
-			echo "Zadej DOMAIN=<doména>$${domains:+ (PROJECT_URL serverových stage v config/: $$(echo $$domains))}, DOMAIN='*' = všechny domény" >&2; exit 1; \
-		fi; \
-		host=$$domains; echo "DOMAIN=$$host (PROJECT_URL serverové stage v config/)" >&2; \
-	fi; \
-	expiry=$$(( $$(date +%s) + $(or $(DAYS),365) * 86400 )); \
-	sig=$$($(DEBUG_TOKEN_RUN) message $$expiry "$$host" | ssh-keygen -Y sign -n app-debug -f "$(DEBUG_SSH_KEY)") || { \
-		echo "Podpis selhal - je klíč $(DEBUG_SSH_KEY) v ssh-agentovi? (ssh-add --apple-use-keychain)" >&2; exit 1; }; \
-	printf '%s\n' "$$sig" | $(DEBUG_TOKEN_RUN) token $$expiry "$$host"
+# Další makefily s cíli navíc (vrstva nad adt/make) - před end.mk, argumenty za -- musí platit i pro ně
+ADT_MAKE_EXTEND ?=
+unexport ADT_MAKE_EXTEND
+-include $(ADT_MAKE_EXTEND)
 
 include $(ADT_MAKE_SELF)end.mk

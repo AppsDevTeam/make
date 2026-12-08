@@ -91,31 +91,33 @@ Vývoj balíčku: `ADT_MAKE_DEV=/absolutní/cesta/ke/klonu make ...` načte klon
 (PHP skripty z `bin/` ale běží v kontejneru, kam klon namountovaný není). Nová verze = tag
 `vX.Y.Z` + GitHub release, v projektech `ADT_MAKE_VERSION` a `make config`.
 
+## Rozšíření
+
+Vlastní vrstva cílů nad balíčkem (např. firemní nástroje, které nejsou součástí projektu):
+
+| | |
+|---|---|
+| `ADT_MAKE_EXTEND` | makefily, které `root.mk` a `project.mk` načtou (`-include`, chybějící se přeskočí) těsně před `end.mk` - mají k dispozici proměnné i cíle balíčku a argumenty za `--` platí i pro jejich cíle. Makefile projektu je nastaví před include balíčku |
+| `config-after::` | háček na konci `make config` |
+| `ENV_LAYER_CAT` | příkaz, kterému `_env` připojí cestu vrstvy a jehož výstup složí (default `_env-layer`: `cat`, zašifrovaná vrstva skončí chybou) - vrstva rozšifrovávající SOPS ho přepíše |
+| `ENV_WRAPPER` | prefix spuštění `_env` (např. jednorázové odemčení klíče) |
+
 ## Kořen (`root.mk`)
 
 | Cíl | |
 |---|---|
-| `config` | pracovní kopie pro `local` (`_env`; `CONFIG_STAGE=ci` v CI, které nemá klíč k šifrovanému `.env.local`), lokální hodnoty do `.env`, git hooky; remote `sandbox` šablony odebere, když ho nesleduje žádná větev (`SANDBOX_REMOTE_URL`) - infrastrukturu dávají recepty; do `docker/.env` pravidla routeru lokální proxy `LOCAL_PROXY_RULE_HTTP` a `LOCAL_PROXY_RULE_SNI` (`Host(...) \|\| Host(...)` pro každou doménu z `PROJECT_URL`) pro `docker-compose.local-proxy.yml` receptu |
-| `recipes-update [FORCE=1]`, `recipes-check` | recepty [adt/recipes](https://git.appsdevteam.com/adt/recipes) podle `.recipes` projektu (řádek `version=<tag>` a jména receptů, závislosti z `recipes/<recept>/requires` se přidají samy; recept nemusí mít `files/` - ≥ 1.22.1, např. `doctrine` jen s balíčky): `recipes-update` přepíše soubory receptů (i práva spouštění) a připraví je do indexu - rozdělané změny v nich ho zastaví (`FORCE=1` přepíše), dva recepty se stejným souborem odmítne a vypíše soubory, které po změně `.recipes` už žádný recept nevlastní (nemaže je); `recipes-check` jen vypíše chybějící a lišící se soubory (nenulový návrat). Recepty stahuje `git clone` tagu přes SSH vývojáře (`RECIPES_REPO`, repo je soukromé - composer v kontejneru ani CI by bez tokenu nestáhly) do `RECIPES_CACHE` (`~/.cache/adt-recipes/<verze>`); neuvolněnou změnu receptu vyzkouší `RECIPES_DEV=/abs/cesta/ke/klonu`; oba navíc porovnají balíčky z `recipes/<recept>/packages` (composer i npm, minimální verze) s `composer.lock` / `yarn.lock` v `RECIPES_PACKAGES_DIR` (výchozí `project`, nepřímá závislost stačí) - `recipes-check` chybějící nebo starý balíček vrátí jako chybu, `recipes-update` vypíše `composer require …` / `yarn add …` (`bin/recipes-packages`, python3) |
-| `config-claude N=<n>` | druhá izolovaná instance (`<projekt>_cl<n>-local`, bez publikovaných portů, bez sdílené proxy; s `CONFIG_CLAUDE_DOMAIN=www.projekt.loc` i doména `www.projekt_cl<n>.loc`) |
-| `_env STAGE=<stage>` | `.env` v kořeni, `docker/` a `project/` z vrstev v `config/` (`config/.env.skeleton` šablony s verzemi nástrojů, když existuje, pak `.env.common` …) (SOPS se rozšifruje), jako poslední vrstva volitelný `config/.env.<stage>.secrets` a `config/<dir>/.env.<stage>.secrets` (gitignore, skutečné hodnoty vývojáře - v gitu mají `local` a `ci` jen čitelné `dummy-…` hodnoty, projekt se rozjede bez klíčů), soubory stage, zašifrované JSON; háček `_env-after::`. Deploy ho pouští na serveru. Skládá se do dočasného `.env.tmp.XXXXXX` (0600) vedle cíle, který se smaže i při pádu nebo přerušení (jen `kill -9` ho nechá - projekt ho může přidat do `.gitignore`: `.env.tmp.*`) |
+| `config` | pracovní kopie pro `local` (`_env`; `CONFIG_STAGE=ci` v CI), lokální hodnoty do `.env`; do `docker/.env` pravidla routeru lokální proxy `LOCAL_PROXY_RULE_HTTP` a `LOCAL_PROXY_RULE_SNI` (`Host(...) \|\| Host(...)` pro každou doménu z `PROJECT_URL`) pro `docker-compose.local-proxy.yml` receptu; háček `config-after::` |
+| `_env STAGE=<stage>` | `.env` v kořeni, `docker/` a `project/` z vrstev v `config/` (`config/.env.skeleton` šablony s verzemi nástrojů, když existuje, pak `.env.common` …), jako poslední vrstva volitelný `config/.env.<stage>.secrets` a `config/<dir>/.env.<stage>.secrets` (gitignore, skutečné hodnoty vývojáře - v gitu mají `local` a `ci` jen čitelné `dummy-…` hodnoty, projekt se rozjede bez klíčů), soubory stage; háček `_env-after::`. Zašifrovanou vrstvu (SOPS, serverové stage) neumí - na serveru ji předem rozšifruje deploy, jinde `ENV_LAYER_CAT` (viz [Rozšíření](#rozšíření)). Deploy ho pouští na serveru. Skládá se do dočasného `.env.tmp.XXXXXX` (0600) vedle cíle, který se smaže i při pádu nebo přerušení (jen `kill -9` ho nechá - projekt ho může přidat do `.gitignore`: `.env.tmp.*`) |
 | `_tls-cert` | (součást `_env`) na stage `local`/`ci` vygeneruje self-signed certifikát nginxu pro `PROJECT_URL` (se SAN, 10 let) do `TLS_CERT_DIR` (`docker/nginx/etc/nginx/conf.d`), jen když chybí; necommituje se |
-| `secrets-decrypt`, `secrets-encrypt` | `SECRETS_STAGE=<stage>\|all`, default aktuální `STAGE`; jen dotenv soubory `SOPS_FILES` (projekt zúží přes `override SOPS_FILES =`), další formáty přes háčky `secrets-decrypt-after::` / `secrets-encrypt-after::`. Klíč s heslem: `secrets-decrypt` i `_env` lokálně (bez `SUDO`) běží přes `bin/sops-unlocked`, který se na heslo SSH klíče zeptá jednou (sops by se ptal u každého souboru) a sopsu předá odemčenou kopii v `SOPS_AGE_SSH_PRIVATE_KEY_FILE` (dočasný adresář 0700, po skončení i Ctrl+C smazaný); bez terminálu, s klíčem bez hesla nebo se `SOPS_AGE_KEY*` nedělá nic. Obálka `sops` z adt/docker-binaries kopii převezme od 3.24.0 - starší klíč s heslem v kontejneru bez tty neodemkne vůbec |
-| `_secrets-check` | po řádcích nezašifrované hodnoty proměnných s citlivým jménem (`SECRETS_KEYS`, bez ohledu na velikost písmen, i `export VAR = …`, výjimky `SECRETS_ALLOW`) v `SOPS_CHECK_FILES` (default všechny `config/**/.env.*` v indexu gitu včetně `.env.common` a nové nesledované); neprázdná hodnota za prvním `=` musí být celá `ENC[...]` (volitelně v uvozovkách), nebo `dummy-…` (zjevně nefunkční hodnota pro `local` a `ci`, skutečná je v `.secrets` mimo git; totéž pouští gitleaks) - `ENC[` v komentáři nebo za hodnotou neprojde. `SECRETS_CHECK_SOURCE=worktree` (default, ruční `make _secrets-check` před `git add`) čte pracovní adresář, `index` (nastavuje `pre-commit`) **stagnutý obsah** (`git show :<soubor>`) - plaintext stagnutý a pak zašifrovaný jen na disku neprojde, soubor mimo index se přeskočí; `SECRETS_KEYS` musí sedět s `encrypted_regex` v `.sops.yaml` |
-| `_env-check` | zdvojené proměnné ve vrstvách `config/` (`.env.skeleton`, `.env.common`, `<dir>/.env.common`, `.env.<stage>`, `<dir>/.env.<stage>` pro každou stage a podadresář): stejná proměnná dvakrát v jednom souboru, nebo v pozdější vrstvě se **stejnou** hodnotou jako ve vrstvě před ní (smazat). Přepsání jinou hodnotou je záměr a projde, `ENC[...]` se neporovnává, metadata sops (`sops_*`) se přeskakují. Zdvojený klíč v `.env` rozbije nástroj, který ho nečte jako Docker Compose (poslední vyhrává). Vypisuje soubor, řádek a jméno, hodnotu ne. `ENV_CHECK_SOURCE` jako `SECRETS_CHECK_SOURCE` (`bin/env-check`) |
-| `_gitleaks-staged`, `secrets-scan [SECRETS_SCAN_RANGE=<a>..<b>]` | gitleaks (`GITLEAKS_IMAGE` připnutý verzí a digestem) bez sítě nad staged změnami (pre-commit) a nad rozsahem commitů (CI, prázdný = celá historie). Konfigurace z `bin/gitleaks-config`: výchozí pravidla (nebo `.gitleaks.toml` projektu, který je rozšiřuje sám) a pravidlo `adt-dotenv-secret` ze `SECRETS_KEYS` - v `config/**/.env.*` je proměnná s citlivým jménem a jinou hodnotou než `ENC[...]` secret bez ohledu na tvar hodnoty (výchozí pravidla znají jen tvary tokenů, obyčejné heslo v hodnotě proměnné by jim prošlo); výjimky `SECRETS_ALLOW` platí i tady, falešné nálezy otiskem v `.gitleaksignore`. Dočasný `.gitleaks.adt.toml` vzniká v repu (v CI s dind docker jiné cesty nevidí) a hned se maže |
-| `history-scan`, `history-clean [HISTORY_CLEAN_YES=1] [HISTORY_CLEAN_EXTRA=<soubor>]` | secrets z **celé historie gitu**: `history-scan` je najde (týž gitleaks a pravidla) a vypíše plán (hodnoty maskované; nenulový návrat, když něco našel), `history-clean` je po potvrzení přepíše přes `git filter-repo` (nutné nainstalované, `brew install git-filter-repo`): hodnota tokenu všude v historii, hodnota proměnné z `config/**/.env.*` jen na řádku té proměnné (krátké heslo by jinak přepsalo i stejné slovo v kódu), soubor s klíčem (`*.key`, `*.pem` ...) se smaže celý. Report s hodnotami, záloha `git bundle --all`, seznam náhrad a `commit-map` pro *Repository cleanup* GitLabu jdou do `HISTORY_CLEAN_DIR` (`~/.history-clean/<repo>-<čas>/`, 0700); remoty, které filter-repo maže, se vrátí. Po přepisu se historie skenuje znovu a musí být čistá. Co gitleaks nenajde, doplní `HISTORY_CLEAN_EXTRA` (formát `--replace-text`: `hodnota==>***REMOVED***`, `regex:...`). **Přepis secret nezneplatní** - rotace je první z ručních kroků, které cíl na konci vypíše (force push, cleanup na GitLabu, nové klony, `make dep`). Potřebuje `python3` |
-| `pre-commit` | celý git hook (`hooks/pre-commit` projektu je `exec make pre-commit`): opravy `PRE_COMMIT_FIX` (default `analyse-cs-fix`, opravené stagnuté soubory stagne znovu), pak kontroly `PRE_COMMIT_CHECKS` (default `PRE_COMMIT_CHECKS_DEFAULT` = `analyse-cs analyse-sc test-coverage _secrets-check _env-check _gitleaks-staged`; kontrolu navíc přidá `PRE_COMMIT_CHECKS = $(PRE_COMMIT_CHECKS_DEFAULT) analyse-deps`, `+=` před include by výchozí seznam zahodil) s PATH na obálky z `project/vendor/bin` |
+| `secrets-check` (do 2.0 `_secrets-check`, zůstává jako alias) | po řádcích nezašifrované hodnoty proměnných s citlivým jménem (`SECRETS_KEYS`, bez ohledu na velikost písmen, i `export VAR = …`, výjimky `SECRETS_ALLOW`) v `SOPS_CHECK_FILES` (default všechny `config/**/.env.*` v indexu gitu včetně `.env.common` a nové nesledované); neprázdná hodnota za prvním `=` musí být celá `ENC[...]` (volitelně v uvozovkách), nebo `dummy-…` (zjevně nefunkční hodnota pro `local` a `ci`, skutečná je v `.secrets` mimo git; totéž pouští gitleaks) - `ENC[` v komentáři nebo za hodnotou neprojde. `SECRETS_CHECK_SOURCE=worktree` (default - CI i ruční `make secrets-check` před `git add`) čte pracovní adresář, `index` (pre-commit hook) **stagnutý obsah** (`git show :<soubor>`) - plaintext stagnutý a pak zašifrovaný jen na disku neprojde, soubor mimo index se přeskočí; `SECRETS_KEYS` musí sedět s `encrypted_regex` v `.sops.yaml` |
+| `env-check` (do 2.0 `_env-check`, alias) | zdvojené proměnné ve vrstvách `config/` (`.env.skeleton`, `.env.common`, `<dir>/.env.common`, `.env.<stage>`, `<dir>/.env.<stage>` pro každou stage a podadresář): stejná proměnná dvakrát v jednom souboru, nebo v pozdější vrstvě se **stejnou** hodnotou jako ve vrstvě před ní (smazat). Přepsání jinou hodnotou je záměr a projde, `ENC[...]` se neporovnává, metadata sops (`sops_*`) se přeskakují. Zdvojený klíč v `.env` rozbije nástroj, který ho nečte jako Docker Compose (poslední vyhrává). Vypisuje soubor, řádek a jméno, hodnotu ne. `ENV_CHECK_SOURCE` jako `SECRETS_CHECK_SOURCE` (`bin/env-check`) |
+| `secrets-scan [SECRETS_SCAN_RANGE=<a>..<b>]` | gitleaks (`GITLEAKS_IMAGE` připnutý verzí a digestem) bez sítě nad rozsahem commitů (CI, prázdný = celá historie); `GITLEAKS_RUN` (konfigurace i spuštění) mohou použít další cíle. Konfigurace z `bin/gitleaks-config`: výchozí pravidla (nebo `.gitleaks.toml` projektu, který je rozšiřuje sám) a pravidlo `adt-dotenv-secret` ze `SECRETS_KEYS` - v `config/**/.env.*` je proměnná s citlivým jménem a jinou hodnotou než `ENC[...]` secret bez ohledu na tvar hodnoty (výchozí pravidla znají jen tvary tokenů, obyčejné heslo v hodnotě proměnné by jim prošlo); výjimky `SECRETS_ALLOW` platí i tady, falešné nálezy otiskem v `.gitleaksignore`. Dočasný `.gitleaks.adt.toml` vzniká v repu (v CI s dind docker jiné cesty nevidí) a hned se maže |
 | `check-extensions` | runtime PHP má všechna `ext-*` z composer.json a composer.lock (`bin/check-extensions.php`); v `_install` automaticky (`CHECK_EXTENSIONS=0` vypne); `CHECK_EXTENSIONS_PHP` = php, ve kterém se kontroluje (deploy >= 1.22 ho směruje do preprod kopie `php-next` v `deploy:build`, pojistka po `dupd up` v publishi) |
-| `release-version` | vypíše příští CalVer verzi `vRRRR.M.N` (tagy v měsíci + 1) |
-| `release-notes [VERSION=…]` | záznam verze do `RELEASE_NOTES` (`docs/release-notes.md`) přes `bin/release-notes.py`: claude CLI (lokálně, přihlášení vývojáře), jinak s `ANTHROPIC_API_KEY` Claude API (CI po publishi, viz adt/ci), jinak kostra záznamu a `$EDITOR`. Model `RELEASE_NOTES_MODEL`. Zadání je vestavěné, projekt ho nahradí souborem v `RELEASE_NOTES_PROMPT` (od 1.25 se `.claude/commands/release-notes.md` projektu nečte) |
-| `release` | lokální release bez CD: `release-notes`, u CRA SBOM, po odsouhlasení commit + tag + push |
 | `playwright-restart` | restart Playwright kontejnerů projektu |
 | `help` (výchozí) | seznam cílů včetně přeposílaných |
 
-Do `project/` se přeposílá: `analyse*`, `audit`, `build`, `checkout`, `clear`, `db-*`, `init`,
-`migrations`, `migrations-diff`, `reload-consumers`, `sbom`, `sbom-check`, `test*`, `watch`
-a cokoli z `PROJECT_MAKE_TARGETS`. Do `docker/`: `docker-*`, `audit-image` a `DOCKER_MAKE_TARGETS`.
+Do `project/` se přeposílá: `analyse*`, `audit`, `build`, `checkout`, `clear`, `db-recreate`, `init`,
+`migrations`, `reload-consumers`, `sbom`, `sbom-check`, `test*` a cokoli z `PROJECT_MAKE_TARGETS`. Do `docker/`: `docker-*`, `audit-image` a `DOCKER_MAKE_TARGETS`.
 
 Deploy (`make deploy`, `deploy-publish`, `deploy-unlock -- <stage>`) je v
 [adt/docker-deployer](https://github.com/AppsDevTeam/docker-deployer) (`make/deploy.mk`), verze
@@ -125,19 +127,17 @@ cílů musí sedět s receptem.
 
 | Cíl | |
 |---|---|
-| `analyse`, `analyse-cs`, `analyse-cs-fix`, `analyse-sc` | phpcs (`CS_PATHS`), PHPStan (`PHPSTAN_PATHS`, `PHPSTAN_ARGS`) |
-| `build`, `watch` | `yarn build:dev` lokálně, jinak `yarn build`; watch = `yarn $(YARN_WATCH)` (default `dev`) |
+| `analyse`, `analyse-cs`, `analyse-sc` | phpcs (`CS_PATHS`), PHPStan (`PHPSTAN_PATHS`, `PHPSTAN_ARGS`) |
+| `build` | `yarn build:dev` lokálně, jinak `yarn build` |
 | `init`, `checkout`, `_prepare`, `clear` | instalace (composer v kontejneru `appsdevteam/php:<PHP_IMAGE>-composer`, na serveru `composer` z adt/docker-binaries), kontrola rozšíření PHP (`CHECK_EXTENSIONS`), reset opcache, temp, autoload. Deploy volá `_prepare`; `init` končí háčkem `init-after::` (založení DB, data) |
 | `migrations` | viz níže |
-| `migrations-diff` | `migrations:diff` + `MIGRATIONS_DIFF_ARGS` |
 | `migrations-kill-sessions` | jen s `MIGRATIONS_KILL_SESSIONS = 1`: `dbal:kill-sessions` (adt/doctrine-components) před migracemi v údržbě |
 | `reload-consumers` | `RELOAD_CONSUMERS` pro každý projekt, prázdné = nic |
-| `db-recreate`, `db-dump` | databáze MySQL nebo PostgreSQL (recepty mysql / postgres adt/recipes), jen local a ci, viz níže |
+| `db-recreate` | databáze MySQL nebo PostgreSQL (recepty mysql / postgres adt/recipes), jen local a ci, viz níže |
 | `test` | všechny suity (`tests/*.suite.yml`) paralelně, `TEST_ENV_<Suite>`, `TEST_BEFORE_<Suite>`, `TEST_SHARDS_<Suite>` |
 | `test-suite SUITE=<S> [SHARD=i/N]` | jedna suita nebo její část (po celých Cestech, `bin/test-shard-files`) |
 | `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | |
 | `audit`, `sbom`, `sbom-check` | composer + yarn audit, CycloneDX SBOM pro projekty pod CRA |
-| `debug-token [DOMAIN=<host>] [DAYS=365]` | cookie `app-debug` pro debug režim na serveru (adt/configurator ≥ 7.2, README tam): podpis SSH klíčem `DEBUG_SSH_KEY` (výchozí `~/.ssh/id_ed25519.pub`, přes ssh-agenta). Od 1.24 bez `DOMAIN` doména `PROJECT_URL` serverové stage z `config/.env.<stage>` / `config/*/.env.<stage>` (mimo `local` a `ci`), když je jediná - s víc doménami (víc stage nebo `PROJECT_URL` s čárkou) cíl vypíše domény a chce `DOMAIN`. `DOMAIN='*'` = všechny domény (dřív výchozí; configurator ≥ 7.13 ho přijme jen s `APP_DEBUG_ANY_HOST=1`) |
 
 ### Migrace
 
@@ -178,13 +178,12 @@ Pro MySQL z receptu mysql a PostgreSQL z receptu postgres (adt/recipes), jen na 
   volají přes `docker exec` s heslem z prostředí kontejneru - `project/.env` ho nemá. Aplikace jde pod
   `MYSQL_USER` kontejneru.
 - PostgreSQL: superuser `postgres` jen přes socket v kontejneru `<PROJECT_NAME>_postgres` (po síti ho recept
-  odmítá). `db-recreate` zakládá databázi s vlastníkem `POSTGRES_APP_USER` a dump nalévá pod ním, `db-dump`
-  je bez vlastníků a práv (`pg_dump --no-owner --no-privileges`).
+  odmítá). `db-recreate` zakládá databázi s vlastníkem `POSTGRES_APP_USER` a dump nalévá pod ním - dump
+  má být bez vlastníků a práv (`pg_dump --no-owner --no-privileges`).
 
 | Cíl / proměnná | |
 |---|---|
 | `db-recreate [PROJECTS=<p>] [APP_TEST=1]` | pro každý projekt z `PROJECTS` (bez nich jednou) smaže a založí `DB_NAME` (MySQL: práva pro `MYSQL_USER`, PostgreSQL: vlastník `POSTGRES_APP_USER`), nalije `DB_DUMP` a domigruje |
-| `db-dump [APP_ENV=project/<p>]` | přepíše `DB_DUMP` dumpem `DB_NAME` |
 | `DB_NAME` | `<PROJECT_NAME>[_<projekt>][_test]` podle `APP_ENV` a `APP_TEST` |
 | `DB_COLLATION` | `utf8mb4_unicode_ci` |
 | `DB_DUMP` | výchozí schéma, na které se pouští migrace; prázdné = migrace od nuly |
