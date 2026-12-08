@@ -97,7 +97,8 @@ Vlastní vrstva cílů nad balíčkem (např. firemní nástroje, které nejsou 
 
 | | |
 |---|---|
-| `ADT_MAKE_EXTEND` | makefily, které `root.mk` a `project.mk` načtou (`-include`, chybějící se přeskočí) těsně před `end.mk` - mají k dispozici proměnné i cíle balíčku a argumenty za `--` platí i pro jejich cíle. Makefile projektu je nastaví před include balíčku |
+| `ADT_MAKE_EXTEND` | makefily, které `root.mk` a `project.mk` načtou (`-include`, chybějící se přeskočí) těsně před `end.mk` - mají k dispozici proměnné i cíle balíčku a argumenty za `--` platí i pro jejich cíle. Výchozí je rozšíření uživatele: `$(ADT_MAKE_USER_DIR)/root.mk`, resp. `project.mk`, když existuje |
+| `ADT_MAKE_USER_DIR` | adresář rozšíření uživatele, výchozí `~/.config/adt-make` - vlastní cíle vývojáře nebo firmy pro všechny projekty, v projektu o nich nic není |
 | `config-after::` | háček na konci `make config` |
 | `ENV_LAYER_CAT` | příkaz, kterému `_env` připojí cestu vrstvy a jehož výstup složí (default `_env-layer`: `cat`, zašifrovaná vrstva skončí chybou) - vrstva rozšifrovávající SOPS ho přepíše |
 | `ENV_WRAPPER` | prefix spuštění `_env` (např. jednorázové odemčení klíče) |
