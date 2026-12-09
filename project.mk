@@ -133,6 +133,8 @@ _clear-temp:
 # Projektové kroky (příkazy shellu, běží s APP_ENV daného projektu):
 # - MIGRATIONS_LOCAL_BEFORE / MIGRATIONS_LOCAL_AFTER - lokálně před a po migracích (založení DB, data)
 # - MIGRATIONS_AFTER - po migracích na všech stagích, ne v dry-runu
+# - BACKGROUND_QUEUE_SCHEMA - tabulka fronty adt/background-queue po migracích (ne v dry-runu) i po db-recreate;
+#   knihovna ji sama nezakládá ani nemění, projekt s frontou ji tak má bez vlastního kroku (prázdné = vypnuto)
 # Kroky jednou za celé migrace: migrations-before:: a migrations-after:: v makefilu projektu
 # (MIGRATIONS_DRY_RUN si hlídají samy).
 
@@ -143,6 +145,7 @@ MIGRATIONS_COMMAND ?= migrations
 MIGRATIONS = $(APP) $(MIGRATIONS_COMMAND):migrate --no-interaction --allow-no-migration -vv
 MIGRATIONS_FILE = /tmp/migrations-$(PROJECT_NAME)-$(MIGRATIONS_COMMAND)
 MIGRATIONS_LABEL ?= $(APP_ENV)
+BACKGROUND_QUEUE_SCHEMA ?= $(if $(wildcard vendor/adt/background-queue),$(APP) background-queue:update-schema)
 
 # Pro každý projekt z PROJECTS (nebo jednou bez APP_ENV) v subshellu s APP_ENV=project/<p> pustí $(2),
 # před ním vypíše "== $(1): <p> ==". Proměnná pro make v podřízeném volání: $$APP_ENV_ARG.
@@ -169,7 +172,8 @@ ifeq ($(MIGRATIONS_ENABLED),1)
 		else \
 			$(SUBMAKE) _migrations-deploy $$APP_ENV_ARG MIGRATIONS_LABEL=$$p; \
 		fi; \
-		$(if $(MIGRATIONS_AFTER),[ "$(MIGRATIONS_DRY_RUN)" = 1 ] || { $(MIGRATIONS_AFTER); };))
+		$(if $(MIGRATIONS_AFTER),[ "$(MIGRATIONS_DRY_RUN)" = 1 ] || { $(MIGRATIONS_AFTER); };) \
+		$(if $(BACKGROUND_QUEUE_SCHEMA),[ "$(MIGRATIONS_DRY_RUN)" = 1 ] || { $(BACKGROUND_QUEUE_SCHEMA); };))
 	@$(MAKE) --no-print-directory migrations-after
 else
 	@:
@@ -283,6 +287,7 @@ else
 	$(if $(DB_DUMP),@$(MYSQL_ROOT) '$(DB_NAME)' < $(DB_DUMP))
 endif
 	$(if $(filter 1,$(MIGRATIONS_ENABLED)),@$(MIGRATIONS))
+	$(if $(BACKGROUND_QUEUE_SCHEMA),@$(BACKGROUND_QUEUE_SCHEMA))
 
 ################################################################################
 # Testy (Codeception)

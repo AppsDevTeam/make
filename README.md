@@ -155,6 +155,7 @@ i `reload-consumers` se opakují pro každý projekt s `APP_ENV=project/<název>
 |---|---|
 | `MIGRATIONS_LOCAL_BEFORE`, `MIGRATIONS_LOCAL_AFTER` | lokálně před a po migracích každého projektu (např. založení DB, nalití dat) |
 | `MIGRATIONS_AFTER` | po migracích každého projektu na všech stagích, ne v dry-runu |
+| `BACKGROUND_QUEUE_SCHEMA` | tabulka fronty adt/background-queue (`background-queue:update-schema`) po migracích každého projektu (ne v dry-runu) a po `db-recreate` - knihovna ji sama nezakládá ani nemění. Výchozí, když projekt má `vendor/adt/background-queue`; prázdné = vypnuto |
 | `migrations-before::`, `migrations-after::` | jednou před a po všech (např. společná DB); `MIGRATIONS_DRY_RUN` si hlídají samy |
 
 Příklad (adt-dent, kliniky s vlastními DB a společná DB):
@@ -163,7 +164,6 @@ Příklad (adt-dent, kliniky s vlastními DB a společná DB):
 PROJECTS = $(notdir $(basename $(wildcard config/project/*.neon)))
 MIGRATIONS_KILL_SESSIONS = 1
 MIGRATIONS_LOCAL_BEFORE = $(APP) database:create
-MIGRATIONS_AFTER = $(APP) background-queue:update-schema
 RELOAD_CONSUMERS = $(APP) background-queue:reload-consumers $(CONSUMERS)
 
 migrations-before::
