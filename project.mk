@@ -6,9 +6,10 @@ include $(ADT_MAKE_SELF)common.mk
 
 APP ?= $(SUDO) php bin/console
 CODECEPT ?= php vendor/bin/codecept
-CODECEPT_RUN ?= $(CODECEPT) run --bootstrap tests/bootstrap.php -vvv --steps
+CODECEPT_RUN ?= $(CODECEPT) run $(if $(wildcard tests/bootstrap.php),--bootstrap tests/bootstrap.php )-vvv --steps
 DE_PHP ?= $(SUDO) de php
-YARN ?= $(SUDO) yarn
+# Projekt bez package.json (bez assetů, např. WebSocket server) yarn nemá - instalace, build i audit se přeskočí
+YARN ?= $(if $(wildcard package.json),$(SUDO) yarn,:)
 
 # Composer běží v samostatném jednorázovém kontejneru nad sdíleným image
 # appsdevteam/php:${PHP_IMAGE}-composer, ne v PHP-FPM: runtime composer ani git nemá a na serveru
@@ -103,9 +104,14 @@ _clear-autoload:
 # Kontejner z image pred appsdevteam/php cachetool nema: prvni deploy pres recept adt/docker-deployer
 # nad takovym stackem. Reset se pak preskoci - deploy:publish kontejner stejne pretvori na novy image
 # s cistou opcache. Kdyz kontejner nebezi vubec, `de php true` selze a reset spadne jako driv.
+#
+# OPCACHE_RESET = 0: v kontejneru php neni PHP-FPM (dlouho bezici CLI proces, napr. WebSocket server) -
+# cachetool by se nemel kam pripojit a novy kod nacte az restart procesu.
+OPCACHE_RESET ?= 1
 OPCACHE_RESET_ATTEMPTS ?= 5
 _clear-opcache:
-	@if $(DE_PHP) true >/dev/null 2>&1 && ! $(DE_PHP) which cachetool >/dev/null 2>&1; then \
+	@[ "$(OPCACHE_RESET)" = 1 ] || exit 0; \
+	if $(DE_PHP) true >/dev/null 2>&1 && ! $(DE_PHP) which cachetool >/dev/null 2>&1; then \
 		echo "opcache:reset preskocen: bezici kontejner nema cachetool (image pred appsdevteam/php), novy image s cistou opcache nastartuje deploy:publish" >&2; \
 		exit 0; \
 	fi; \

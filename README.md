@@ -129,15 +129,15 @@ cílů musí sedět s receptem.
 | Cíl | |
 |---|---|
 | `analyse`, `analyse-cs`, `analyse-sc` | phpcs (`CS_PATHS`), PHPStan (`PHPSTAN_PATHS`, `PHPSTAN_ARGS`) |
-| `build` | `yarn build:dev` lokálně, jinak `yarn build` |
-| `init`, `checkout`, `_prepare`, `clear` | instalace (composer v kontejneru `appsdevteam/php:<PHP_IMAGE>-composer`, na serveru `composer` z adt/docker-binaries), kontrola rozšíření PHP (`CHECK_EXTENSIONS`), reset opcache, temp, autoload. Deploy volá `_prepare`; `init` končí háčkem `init-after::` (založení DB, data) |
+| `build` | `yarn build:dev` lokálně, jinak `yarn build`; projekt bez `package.json` yarn přeskočí (`YARN` = `:`), i v `_install` a `audit` |
+| `init`, `checkout`, `_prepare`, `clear` | instalace (composer v kontejneru `appsdevteam/php:<PHP_IMAGE>-composer`, na serveru `composer` z adt/docker-binaries), kontrola rozšíření PHP (`CHECK_EXTENSIONS`), reset opcache (`OPCACHE_RESET = 0` vypne - projekt bez PHP-FPM, např. dlouho běžící CLI server), temp, autoload. Deploy volá `_prepare`; `init` končí háčkem `init-after::` (založení DB, data) |
 | `migrations` | viz níže |
 | `migrations-kill-sessions` | jen s `MIGRATIONS_KILL_SESSIONS = 1`: `dbal:kill-sessions` (adt/doctrine-components) před migracemi v údržbě |
 | `reload-consumers` | `RELOAD_CONSUMERS` pro každý projekt, prázdné = nic |
 | `db-recreate` | databáze MySQL nebo PostgreSQL (recepty mysql / postgres adt/recipes), jen local a ci, viz níže |
 | `test` | všechny suity (`tests/*.suite.yml`) paralelně, `TEST_ENV_<Suite>`, `TEST_BEFORE_<Suite>`, `TEST_SHARDS_<Suite>` |
 | `test-suite SUITE=<S> [SHARD=i/N]` | jedna suita nebo její část (po celých Cestech, `bin/test-shard-files`) |
-| `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | |
+| `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | Codeception s `--bootstrap tests/bootstrap.php`, jen když soubor existuje |
 | `audit`, `sbom`, `sbom-check` | composer + yarn audit, CycloneDX SBOM pro projekty pod CRA |
 
 ### Migrace
