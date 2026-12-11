@@ -46,7 +46,7 @@ config:
 		sed -i.bak "/^USER_EMAIL=/s/USER_EMAIL=.*/USER_EMAIL=`git config user.email`/" $$file && rm $$file.bak; \
 	done
 
-	@# Pravidla routeru lokální proxy (docker-compose.local-proxy.yml receptu basic): Traefik bere
+	@# Pravidla routeru lokální proxy (docker-compose.local-proxy.yml receptu core): Traefik bere
 	@# v Host() a HostSNI() jednu doménu, PROJECT_URL jich může mít víc čárkou - rozepíšou se přes ||
 	@hosts=$$(sed -n 's/^PROJECT_URL=//p' docker/.env | tail -n1 | tr -d '"' | tr ',' ' '); http=; sni=; \
 	for h in $$hosts; do http="$${http:+$$http || }Host(\`$$h\`)"; sni="$${sni:+$$sni || }HostSNI(\`$$h\`)"; done; \
