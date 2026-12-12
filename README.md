@@ -138,6 +138,7 @@ cílů musí sedět s receptem.
 | `test` | všechny suity (`tests/*.suite.yml`) paralelně, `TEST_ENV_<Suite>`, `TEST_BEFORE_<Suite>`, `TEST_SHARDS_<Suite>` |
 | `test-suite SUITE=<S> [SHARD=i/N]` | jedna suita nebo její část (po celých Cestech, `bin/test-shard-files`) |
 | `test-unit`, `test-acceptance [SHARD=i/N]`, `test-acceptance-retry`, `test-crawler`, `test-coverage`, `test-prepare` | Codeception s `--bootstrap tests/bootstrap.php`, jen když soubor existuje |
+| `test-db-recreate` | smaže a založí testovací DB (`TEST_DB_NAME`, jinak `TEST_DB` = `<PROJECT_NAME>_test`) z `DB_DUMP` a domigruje ji s `APP_TEST=1`; v `make test` ho suita Integration dostane s vlastní `<TEST_DB>_integration` (`TEST_DB_RECREATE` přepíše přípravu, `TEST_ENV_Integration`/`TEST_BEFORE_Integration` celé nastavení) |
 | `audit`, `sbom`, `sbom-check` | composer + yarn audit, CycloneDX SBOM pro projekty pod CRA |
 
 ### Migrace
