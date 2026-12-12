@@ -128,7 +128,7 @@ cílů musí sedět s receptem.
 
 | Cíl | |
 |---|---|
-| `analyse`, `analyse-cs`, `analyse-sc` | phpcs (`CS_PATHS`), PHPStan (`PHPSTAN_PATHS`, `PHPSTAN_ARGS`) |
+| `analyse`, `analyse-cs`, `analyse-sc` | phpcs (`CS_PATHS`; pravidla `phpcs.xml` projektu, jinak `ruleset.xml` receptu - `CS_STANDARD`), PHPStan (`PHPSTAN_PATHS`, `PHPSTAN_ARGS`) |
 | `build` | `yarn build:dev` lokálně, jinak `yarn build`; projekt bez `package.json` yarn přeskočí (`YARN` = `:`), i v `_install` a `audit` |
 | `init`, `checkout`, `_prepare`, `clear` | instalace (composer v kontejneru `appsdevteam/php:<PHP_IMAGE>-composer`, na serveru `composer` z adt/docker-binaries), kontrola rozšíření PHP (`CHECK_EXTENSIONS`), reset opcache (`OPCACHE_RESET = 0` vypne - projekt bez PHP-FPM, např. dlouho běžící CLI server), temp, autoload. Deploy volá `_prepare`; `init` končí háčkem `init-after::` (založení DB, data) |
 | `migrations` | viz níže |

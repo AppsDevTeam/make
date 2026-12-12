@@ -30,6 +30,9 @@ endif
 # Analýza
 
 CS_PATHS ?= app tests
+# Pravidla phpcs: ruleset.xml receptu, projekt je upraví ve vlastním phpcs.xml (<rule ref="./ruleset.xml">
+# s <exclude>) - stejně jako phpstan.neon nad phpstan.dist.neon
+CS_STANDARD ?= $(if $(wildcard phpcs.xml),phpcs.xml,ruleset.xml)
 PHPSTAN_PATHS ?= app
 PHPSTAN_ARGS ?= -vvv --memory-limit 2G
 
@@ -37,7 +40,7 @@ PHPSTAN_ARGS ?= -vvv --memory-limit 2G
 analyse: analyse-cs analyse-sc
 
 analyse-cs:
-	phpcs -n --standard=ruleset.xml --extensions=php $(CS_PATHS)
+	phpcs -n --standard=$(CS_STANDARD) --extensions=php $(CS_PATHS)
 
 analyse-sc:
 	phpstan analyze $(PHPSTAN_PATHS) $(PHPSTAN_ARGS)
