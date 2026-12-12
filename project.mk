@@ -317,13 +317,25 @@ TEST_SUITES ?= $(sort $(basename $(basename $(notdir $(wildcard tests/*.suite.ym
 # oddělí data (např. vlastní DB) - a vlastní Playwright server (playwright_1 … v docker-compose.local.yml):
 # server drží jediný prohlížeč, souběžné běhy by si ho přebíraly.
 # TEST_ENV_<Suite> a TEST_BEFORE_<Suite> dostanou v $(1) číslo části (bez rozdělení prázdné).
+#
+# Testovací DB (APP_TEST=1, aplikace ji bere z env TEST_DB_NAME přes testDbName adt/configurator): TEST_DB je
+# výchozí - patří webu na portu 1420 (Acceptance) a CI, kde má každá suita vlastní job. Suita Integration
+# (služby z DI kontejneru nad testovací DB, konvence suit v README adt/recipes) dostane v `make test` vlastní
+# <TEST_DB>_integration, jen když projekt má recept mysql nebo postgres. Založí ji TEST_DB_RECREATE s TEST_DB_NAME=…
+# (výchozí test-db-recreate: DB_DUMP a migrace); projekt s jinou přípravou testovací DB ho přepíše.
+TEST_DB ?= $(PROJECT_NAME)_test
+TEST_DB_RECREATE ?= $(SUBMAKE) test-db-recreate
+ifneq ($(shell grep -sqxE 'mysql|postgres' ../.recipes && echo 1),)
+TEST_ENV_Integration ?= TEST_DB_NAME=$(TEST_DB)_integration
+TEST_BEFORE_Integration ?= $(TEST_DB_RECREATE) TEST_DB_NAME=$(TEST_DB)_integration &&
+endif
 test_jobs = $(foreach s,$(TEST_SUITES),$(if $(filter-out 1,$(or $(TEST_SHARDS_$(s)),1)),$(foreach i,$(shell seq 1 $(TEST_SHARDS_$(s))),$(s)-$(i)),$(s)))
 test_job_suite = $(word 1,$(subst -, ,$(1)))
 test_job_shard = $(word 2,$(subst -, ,$(1)))
 test_job_env = $(strip $(call TEST_ENV_$(call test_job_suite,$(1)),$(call test_job_shard,$(1))) $(if $(call test_job_shard,$(1)),TEST_SHARD=$(call test_job_shard,$(1))))
 test_job_cmd = echo "[$(1)] běží, výstup v tests/_output/$(1).log"; bash -c '$(call TEST_BEFORE_$(call test_job_suite,$(1)),$(call test_job_shard,$(1))) $(SUBMAKE) test-suite SUITE=$(call test_job_suite,$(1)) TEST_OUTPUT=$(1) $(if $(call test_job_shard,$(1)),SHARD=$(call test_job_shard,$(1))/$(TEST_SHARDS_$(call test_job_suite,$(1)))) TEST_ENV="$(call test_job_env,$(1))"' > tests/_output/$(1).log 2>&1 & pids+=($$!);
 
-.PHONY: test test-suite test-unit test-acceptance test-acceptance-retry test-crawler test-coverage test-prepare
+.PHONY: test test-suite test-unit test-acceptance test-acceptance-retry test-crawler test-coverage test-prepare test-db-recreate
 test:
 	@mkdir -p tests/_output; pids=(); start=$$SECONDS; \
 	$(foreach job,$(test_jobs),$(call test_job_cmd,$(job))) \
@@ -376,6 +388,11 @@ test-coverage:
 
 test-prepare:
 	$(CODECEPT) build
+
+# Smaže a znovu založí testovací DB (TEST_DB_NAME, jinak TEST_DB) z DB_DUMP a domigruje ji v testovacím režimu
+test-db-recreate:
+	@$(SUBMAKE) _db-recreate APP_TEST=1 DB_NAME='$(or $(TEST_DB_NAME),$(TEST_DB))' TEST_DB_NAME='$(or $(TEST_DB_NAME),$(TEST_DB))' \
+		envs="$$(printf 'APP_TEST=1\nTEST_DB_NAME=%s' '$(or $(TEST_DB_NAME),$(TEST_DB))')"
 
 ################################################################################
 # Bezpečnost a CRA

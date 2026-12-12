@@ -11,7 +11,7 @@ SOPS ?= $(SUDO) sops
 # a DOCKER_MAKE_TARGETS (definované před include).
 ADT_PROJECT_TARGETS = analyse analyse-cs analyse-sc audit build checkout clear db-recreate \
 	init migrations reload-consumers sbom sbom-check test test-acceptance test-acceptance-retry \
-	test-coverage test-crawler test-prepare test-suite test-unit
+	test-coverage test-crawler test-db-recreate test-prepare test-suite test-unit
 
 ADT_DOCKER_TARGETS = audit-image docker-down docker-up docker-upd docker-upd-no-pull _docker-upd-no-build
 
