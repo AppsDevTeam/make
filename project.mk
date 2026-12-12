@@ -157,11 +157,13 @@ BACKGROUND_QUEUE_SCHEMA ?= $(if $(wildcard vendor/adt/background-queue),$(APP) b
 # před ním vypíše "== $(1): <p> ==". Proměnná pro make v podřízeném volání: $$APP_ENV_ARG.
 # První chyba ukončí celý cíl. Subshell nesmí být v `( ... ) || exit`: v seznamu s || bash set -e
 # uvnitř ignoruje a chyba migrace by prošla - výsledek se proto kontroluje až po něm.
+# APP_ENV jde i do envs: lokální obálky adt/docker-binaries (de) předávají do kontejneru jen proměnné
+# z envs a .env, exportované APP_ENV by PHP v kontejneru nevidělo (migrace, consumery bez konfigurace projektu).
 # PROJECTS z .env může mít uvozovky (PROJECTS="a b" kvůli `source .env`) - pryč s nimi.
 define for_each_project
 	@for p in $(or $(subst ",,$(PROJECTS)),.); do ( \
 		set -e; APP_ENV_ARG=; \
-		if [ "$$p" != . ]; then export APP_ENV=project/$$p; APP_ENV_ARG="APP_ENV=project/$$p"; echo "== $(1): $$p =="; fi; \
+		if [ "$$p" != . ]; then export APP_ENV=project/$$p envs="$${envs:+$$envs$$'\n'}APP_ENV=project/$$p"; APP_ENV_ARG="APP_ENV=project/$$p"; echo "== $(1): $$p =="; fi; \
 		$(2) \
 	); rc=$$?; [ $$rc = 0 ] || exit $$rc; done
 endef
