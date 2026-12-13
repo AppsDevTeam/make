@@ -227,6 +227,38 @@ secrets-scan:
 	@$(GITLEAKS_RUN) --redact --verbose $(if $(SECRETS_SCAN_RANGE),--log-opts="$(SECRETS_SCAN_RANGE)") /repo
 
 ################################################################################
+# Konfigurace nginx
+
+# nginx -t pro každou stage ze stage/<stage>.conf v config/ stejným docker/nginx/start.sh, jakým startuje kontejner
+# (adt/recipes >= 1.33.0; starší recepty start nemají, cíl je pak přeskočí). Bez local a ci - ty startuje každý
+# make docker-upd i CI. Duplicitní location z include/app projektu a šablony receptu (v1.32.6) jinak prošla až
+# do publishe a nginx skončil v restart smyčce. Bez sítě: jména ze statických *_pass a upstream server
+# (php:9000 starších konfigurací) dostanou 127.0.0.1, jinak by nginx -t skončil na host not found.
+NGINX_CHECK_DIR = config/docker/nginx/etc/nginx/conf.d/stage
+NGINX_CHECK_STAGES ?= $(filter-out local ci,$(basename $(notdir $(filter-out %.app.conf,$(wildcard $(NGINX_CHECK_DIR)/*.conf)))))
+.PHONY: nginx-check
+nginx-check:
+	@set -e; \
+	if [ ! -f docker/nginx/start.sh ]; then echo "nginx-check: projekt nemá docker/nginx/start.sh (adt/recipes < 1.33.0), přeskočeno"; exit 0; fi; \
+	if [ -z "$(NGINX_CHECK_STAGES)" ]; then echo "nginx-check: žádná stage v $(NGINX_CHECK_DIR)"; exit 0; fi; \
+	image=$$(sed -n 's/^NGINX_IMAGE=//p' $(wildcard config/.env.skeleton config/.env.common) | tail -n1 | tr -d '"'); \
+	[ -n "$$image" ] || { echo "nginx-check: NGINX_IMAGE chybí v config/.env.skeleton" >&2; exit 1; }; \
+	hosts=$$(grep -rhoE '((proxy|fastcgi|uwsgi|scgi|grpc)_pass|^[[:space:]]*server)[[:space:]]+([a-z]+://)?[A-Za-z0-9_.-]+[:/;]' \
+		docker/nginx/etc/nginx $(NGINX_CHECK_DIR) 2>/dev/null \
+		| sed -E 's/.*[[:space:]]([a-z]+:\/\/)?([A-Za-z0-9_.-]+)[:/;]$$/\2/' | grep -vxE '[0-9.]+|https?|grpcs?' | sort -u); \
+	docker run --rm --network none $$(for h in $$hosts; do printf -- '--add-host %s:127.0.0.1 ' $$h; done) \
+		--read-only --tmpfs /tmp --tmpfs /etc/nginx/generated:mode=1777 -u "$$(id -u):$$(id -g)" --cap-drop ALL \
+		-v "$(CURDIR)/docker/nginx/etc/nginx/conf.d:/etc/nginx/conf.d:ro" \
+		-v "$(CURDIR)/$(NGINX_CHECK_DIR):/etc/nginx/conf.d/stage:ro" \
+		-v "$(CURDIR)/docker/nginx/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+		-v "$(CURDIR)/docker/nginx/start.sh:/etc/nginx/start.sh:ro" \
+		appsdevteam/nginx:$$image bash -c 'failed=; \
+			for stage; do \
+				if out=$$(bash /etc/nginx/start.sh "$$stage" --test 2>&1); then echo "nginx-check: $$stage OK"; \
+				else printf "nginx-check: %s CHYBA\n%s\n" "$$stage" "$$(printf "%s\n" "$$out" | grep -v "^[0-9]\{4\}/")" >&2; failed=1; fi; \
+			done; [ -z "$$failed" ]' _ $(NGINX_CHECK_STAGES)
+
+################################################################################
 # Ostatní
 
 # Node server v Playwright kontejneru leakuje browser contexty - běhy testů zabité uprostřed
