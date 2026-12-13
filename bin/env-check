@@ -9,6 +9,10 @@
 # Obojí dá v .env stejný klíč víckrát a nástroj, který ho čte jinak než Docker Compose
 # (poslední vyhrává), dostane víc hodnot - tak padal composer wrapper na USER= ve dvou vrstvách.
 #
+# A APP_DEVELOPERS s položkou jinou než "<jméno>@ssh-ed25519 <klíč>": adt/configurator 7 ji tiše
+# ignoruje (bcrypt hashe z configuratoru 6 přenesené při převodu na recepty) a ladicí režim pak
+# nefunguje, aniž by cokoli spadlo.
+#
 # Vypisuje jen soubor, řádek a jméno proměnné, hodnotu ne (může být secret).
 # Použití: env-check [worktree|index] - index čte stagnutý obsah (pre-commit).
 set -euo pipefail
@@ -79,8 +83,33 @@ found=$({
 	}
 ' | sort -u)
 
+# Vstup awk: "<soubor>\t<řádek>\t<obsah>"
+developers=$(for file in $files; do
+	read_file "$file" | awk -v f="$file" '{ printf "%s\t%d\t%s\n", f, NR, $0 }'
+done | awk -F '\t' '
+	$3 !~ /^[ \t]*(export[ \t]+)?APP_DEVELOPERS[ \t]*=/ { next }
+	{
+		v = $3; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t\r]+$/, "", v)
+		q = substr(v, 1, 1)
+		if (length(v) >= 2 && (q == "\"" || q == "\047") && substr(v, length(v), 1) == q) v = substr(v, 2, length(v) - 2)
+		if (v ~ /^ENC\[/ || v == "") next
+		if (v !~ /^\[.*\]$/) { print $1 ":" $2 ": APP_DEVELOPERS není JSON seznam"; next }
+		i = 0
+		while (match(v, /"[^"]*"/)) {
+			item = substr(v, RSTART + 1, RLENGTH - 2); v = substr(v, RSTART + RLENGTH); i++
+			if (item ~ /^[A-Za-z0-9._-]+@ssh-ed25519 [A-Za-z0-9+\/]+=*$/) continue
+			name = item; if (index(name, "@")) name = substr(name, 1, index(name, "@") - 1); else name = "?"
+			print $1 ":" $2 ": APP_DEVELOPERS položka " i " (" name ") není \"<jméno>@ssh-ed25519 <klíč>\""
+		}
+	}
+')
+
 if [ -n "$found" ]; then
 	echo "Zdvojené proměnné ve vrstvách config/ (pozdější vrstva má hodnotu přepsat, ne zopakovat):"
 	printf '%s\n' "$found"
-	exit 1
 fi
+if [ -n "$developers" ]; then
+	echo "APP_DEVELOPERS s položkou, kterou adt/configurator 7 ignoruje (ladicí režim jen přes SSH klíč ssh-ed25519, make debug-token):"
+	printf '%s\n' "$developers"
+fi
+[ -z "$found" ] && [ -z "$developers" ]
