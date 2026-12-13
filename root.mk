@@ -233,7 +233,8 @@ secrets-scan:
 # (adt/recipes >= 1.33.0; starší recepty start nemají, cíl je pak přeskočí). Bez local a ci - ty startuje každý
 # make docker-upd i CI. Duplicitní location z include/app projektu a šablony receptu (v1.32.6) jinak prošla až
 # do publishe a nginx skončil v restart smyčce. Bez sítě: jména ze statických *_pass a upstream server
-# (php:9000 starších konfigurací) dostanou 127.0.0.1, jinak by nginx -t skončil na host not found.
+# (php:9000 starších konfigurací) dostanou 127.0.0.1, jinak by nginx -t skončil na host not found. Pod rootem
+# (CI) jako nobody: root nginx -t chownuje dočasné adresáře a bez capabilities skončí na Operation not permitted.
 NGINX_CHECK_DIR = config/docker/nginx/etc/nginx/conf.d/stage
 NGINX_CHECK_STAGES ?= $(filter-out local ci,$(basename $(notdir $(filter-out %.app.conf,$(wildcard $(NGINX_CHECK_DIR)/*.conf)))))
 .PHONY: nginx-check
@@ -247,7 +248,7 @@ nginx-check:
 		docker/nginx/etc/nginx $(NGINX_CHECK_DIR) 2>/dev/null \
 		| sed -E 's/.*[[:space:]]([a-z]+:\/\/)?([A-Za-z0-9_.-]+)[:/;]$$/\2/' | grep -vxE '[0-9.]+|https?|grpcs?' | sort -u); \
 	docker run --rm --network none $$(for h in $$hosts; do printf -- '--add-host %s:127.0.0.1 ' $$h; done) \
-		--read-only --tmpfs /tmp --tmpfs /etc/nginx/generated:mode=1777 -u "$$(id -u):$$(id -g)" --cap-drop ALL \
+		--read-only --tmpfs /tmp --tmpfs /etc/nginx/generated:mode=1777 -u "$$([ "$$(id -u)" != 0 ] && echo "$$(id -u):$$(id -g)" || echo 65534:65534)" --cap-drop ALL \
 		-v "$(CURDIR)/docker/nginx/etc/nginx/conf.d:/etc/nginx/conf.d:ro" \
 		-v "$(CURDIR)/$(NGINX_CHECK_DIR):/etc/nginx/conf.d/stage:ro" \
 		-v "$(CURDIR)/docker/nginx/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
