@@ -336,10 +336,11 @@ test_job_env = $(strip $(call TEST_ENV_$(call test_job_suite,$(1)),$(call test_j
 test_job_cmd = echo "[$(1)] běží, výstup v tests/_output/$(1).log"; bash -c '$(call TEST_BEFORE_$(call test_job_suite,$(1)),$(call test_job_shard,$(1))) $(SUBMAKE) test-suite SUITE=$(call test_job_suite,$(1)) TEST_OUTPUT=$(1) $(if $(call test_job_shard,$(1)),SHARD=$(call test_job_shard,$(1))/$(TEST_SHARDS_$(call test_job_suite,$(1)))) TEST_ENV="$(call test_job_env,$(1))"' > tests/_output/$(1).log 2>&1 & pids+=($$!);
 
 .PHONY: test test-suite test-unit test-acceptance test-acceptance-retry test-crawler test-coverage test-prepare test-db-recreate
-test:
-	@mkdir -p tests/_output; pids=(); start=$$SECONDS; \
-	$(foreach job,$(test_jobs),$(call test_job_cmd,$(job))) \
-	jobs=($(test_jobs)); failed=(); \
+# Úlohy (suity, části suit) souběžně, na konci výsledek každé a výpis spadlých
+define test_run_jobs
+mkdir -p tests/_output; pids=(); start=$$SECONDS; \
+	$(foreach job,$(1),$(call test_job_cmd,$(job))) \
+	jobs=($(1)); failed=(); \
 	for i in "$${!jobs[@]}"; do \
 		if wait $${pids[$$i]}; then \
 			printf '\033[32m[%s] OK\033[0m\n' $${jobs[$$i]}; \
@@ -354,6 +355,10 @@ test:
 		sed -n '/There w[ae][rs]/,$$p' tests/_output/$$job.log | grep . || tail -n 40 tests/_output/$$job.log; \
 	done; \
 	[ $${#failed[@]} -eq 0 ]
+endef
+
+test:
+	@$(call test_run_jobs,$(test_jobs))
 
 # Jedna suita (nebo její část: SHARD=i/N) s vlastní výstupní složkou - paralelní běhy by si
 # jinak přepisovaly screenshoty a seznam spadlých testů (tests/_output/failed). Část i jede
@@ -364,9 +369,12 @@ test_shard_index = $(firstword $(subst /, ,$(SHARD)))
 test_shard_file = tests/_output/shards/$(1)-$(subst /,-of-,$(SHARD))
 test_shard_args = $(if $(SHARD),-g shard -o "groups: shard: $(call test_shard_file,$(1))")
 test_shard_prepare = $(if $(SHARD),mkdir -p tests/_output/shards && $(ADT_MAKE_SELF)bin/test-shard-files $(1) $(subst /, ,$(SHARD)) > $(call test_shard_file,$(1)) &&)
+# Bez SHARD suita s TEST_SHARDS_<Suite> = N běží jako v `make test` - N částí souběžně v jednom běhu
+# (CI job bez parallel), i s TEST_ENV_<Suite> a TEST_BEFORE_<Suite> každé části
+test_suite_shards = $(if $(SHARD),,$(filter-out 1,$(or $(TEST_SHARDS_$(SUITE)),1)))
 test-suite:
-	@mkdir -p tests/_output/$(or $(TEST_OUTPUT),$(SUITE))
-	$(call test_shard_prepare,$(SUITE)) $(if $(TEST_ENV),$(TEST_ENV) envs="$$(printf '%s\n' $(TEST_ENV))") $(CODECEPT_RUN) -o "paths: output: tests/_output/$(or $(TEST_OUTPUT),$(SUITE))" $(call test_shard_args,$(SUITE)) $(if $(SHARD),-o "modules: config: Playwright: pw_server: http://playwright_$(test_shard_index):8191") $(SUITE)
+	$(if $(test_suite_shards),@$(call test_run_jobs,$(foreach i,$(shell seq 1 $(test_suite_shards)),$(SUITE)-$(i))),@mkdir -p tests/_output/$(or $(TEST_OUTPUT),$(SUITE)))
+	$(if $(test_suite_shards),,$(call test_shard_prepare,$(SUITE)) $(if $(TEST_ENV),$(TEST_ENV) envs="$$(printf '%s\n' $(TEST_ENV))") $(CODECEPT_RUN) -o "paths: output: tests/_output/$(or $(TEST_OUTPUT),$(SUITE))" $(call test_shard_args,$(SUITE)) $(if $(SHARD),-o "modules: config: Playwright: pw_server: http://playwright_$(test_shard_index):8191") $(SUITE))
 
 # Testovací DB z TEST_DB_NAME (make test-unit TEST_DB_NAME=...) jde do PHP kontejneru
 test-unit:
