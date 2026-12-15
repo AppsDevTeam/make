@@ -1,5 +1,5 @@
 # Makefile aplikace (adresář project/, viz README). Běží lokálně, v CI i na serveru v releasu
-# (deploy volá _prepare, migrations, migrations-kill-sessions a reload-consumers).
+# (deploy volá _prepare, migrations a reload-consumers).
 
 ADT_MAKE_SELF := $(dir $(lastword $(MAKEFILE_LIST)))
 include $(ADT_MAKE_SELF)common.mk
@@ -134,7 +134,7 @@ _clear-temp:
 # Deploy (recept adt/docker-deployer) od cílů čeká:
 # - `make migrations MIGRATIONS_DRY_RUN=1` vypíše plán a u čekajících migrací řádek `MIGRATIONS_PENDING`
 # - `make migrations MIGRATIONS_AUTO_CONFIRM=1` migrace provede bez dotazu
-# - `make migrations-kill-sessions` (volitelný) a `make reload-consumers`
+# - `make reload-consumers`
 # Lokálně `make migrations` migruje rovnou (argumenty za `--` jdou do migrations:migrate).
 #
 # Víc databází (multi-tenancy): PROJECTS = názvy projektů, kroky se pak opakují pro každý
@@ -229,17 +229,6 @@ _migrations-deploy:
 		fi ;\
 		rm -f $(MIGRATIONS_FILE) ;\
 	fi
-
-# Deploy ho volá v údržbě těsně před migracemi: až MIGRATIONS_KILL_WAIT sekund počká, než consumery
-# dodělají rozpracovaný job, a pak zabije ostatní spojení DB uživatele (dbal:kill-sessions
-# z adt/doctrine-components), aby DDL na Galeře nenarazilo na zámky běžící aplikace.
-# Zapíná ho MIGRATIONS_KILL_SESSIONS = 1 - bez cíle ho recept přeskočí.
-ifeq ($(MIGRATIONS_KILL_SESSIONS),1)
-MIGRATIONS_KILL_WAIT ?= 60
-.PHONY: migrations-kill-sessions
-migrations-kill-sessions:
-	$(call for_each_project,zabití spojení,$(APP) dbal:kill-sessions --wait=$(MIGRATIONS_KILL_WAIT);)
-endif
 
 # Deploy ho volá po publikaci (app:reload_consumers v receptu) a na začátku údržby před migracemi:
 # consumery drží v paměti kód předchozího releasu - řízeně se ukončí a supervisor je pustí znovu

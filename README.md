@@ -133,7 +133,6 @@ cílů musí sedět s receptem.
 | `build` | `yarn build:dev` lokálně, jinak `yarn build`; projekt bez `package.json` yarn přeskočí (`YARN` = `:`), i v `_install` a `audit` |
 | `init`, `checkout`, `_prepare`, `clear` | instalace (composer v kontejneru `appsdevteam/php:<PHP_IMAGE>-composer`, na serveru `composer` z adt/docker-binaries), kontrola rozšíření PHP (`CHECK_EXTENSIONS`), reset opcache (`OPCACHE_RESET = 0` vypne - projekt bez PHP-FPM, např. dlouho běžící CLI server), temp, autoload. Deploy volá `_prepare`; `init` končí háčkem `init-after::` (založení DB, data) |
 | `migrations` | viz níže |
-| `migrations-kill-sessions` | jen s `MIGRATIONS_KILL_SESSIONS = 1`: `dbal:kill-sessions` (adt/doctrine-components) před migracemi v údržbě |
 | `reload-consumers` | `RELOAD_CONSUMERS` pro každý projekt, prázdné = nic |
 | `db-recreate` | databáze MySQL nebo PostgreSQL (recepty mysql / postgres adt/recipes), jen local a ci, viz níže |
 | `test` | všechny suity (`tests/*.suite.yml`) paralelně, `TEST_ENV_<Suite>`, `TEST_BEFORE_<Suite>`, `TEST_SHARDS_<Suite>` |
@@ -150,8 +149,8 @@ argumenty za `--` jdou do `migrations:migrate`. Prázdná DB jde bez dry-runu, p
 zastaví, v CI se migruje bez ptaní. Projekt bez adresáře `migrations/` má cíl prázdný
 (`MIGRATIONS_ENABLED`).
 
-Víc databází: `PROJECTS = <názvy>` (z `.env` i s uvozovkami) - migrace, `migrations-kill-sessions`
-i `reload-consumers` se opakují pro každý projekt s `APP_ENV=project/<název>`. Kroky projektu:
+Víc databází: `PROJECTS = <názvy>` (z `.env` i s uvozovkami) - migrace
+a `reload-consumers` se opakují pro každý projekt s `APP_ENV=project/<název>`. Kroky projektu:
 
 | Proměnná / háček | Kdy |
 |---|---|
@@ -164,7 +163,6 @@ Příklad (adt-dent, kliniky s vlastními DB a společná DB):
 
 ```make
 PROJECTS = $(notdir $(basename $(wildcard config/project/*.neon)))
-MIGRATIONS_KILL_SESSIONS = 1
 MIGRATIONS_LOCAL_BEFORE = $(APP) database:create
 RELOAD_CONSUMERS = $(APP) background-queue:reload-consumers $(CONSUMERS)
 
