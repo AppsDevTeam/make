@@ -161,7 +161,9 @@ MIGRATIONS_LABEL ?= $(APP_ENV)
 DOCTRINE_SCHEMA = $(and $(filter 1,$(MIGRATIONS_ENABLED)),$(wildcard vendor/doctrine/orm))
 BACKGROUND_QUEUE_IN_MIGRATIONS = $(and $(DOCTRINE_SCHEMA),$(wildcard vendor/adt/background-queue/src/Doctrine/SchemaSubscriber.php))
 BACKGROUND_QUEUE_SCHEMA ?= $(if $(BACKGROUND_QUEUE_IN_MIGRATIONS),,$(if $(wildcard vendor/adt/background-queue),$(APP) background-queue:update-schema))
-SCHEMA_CHECK ?= $(if $(DOCTRINE_SCHEMA),$(APP) orm:validate-schema --skip-mapping)
+SCHEMA_CHECK ?= $(if $(DOCTRINE_SCHEMA),1)
+# Tabulka Doctrine Migrations - entita ji nemapuje, schema-tool by ji chtěl smazat
+MIGRATIONS_TABLE ?= doctrine_migrations
 
 # Pro každý projekt z PROJECTS (nebo jednou bez APP_ENV) v subshellu s APP_ENV=project/<p> pustí $(2),
 # před ním vypíše "== $(1): <p> ==". Proměnná pro make v podřízeném volání: $$APP_ENV_ARG.
@@ -295,7 +297,15 @@ else
 endif
 	$(if $(filter 1,$(MIGRATIONS_ENABLED)),@$(MIGRATIONS))
 	$(if $(BACKGROUND_QUEUE_SCHEMA),@$(BACKGROUND_QUEUE_SCHEMA))
-	$(if $(SCHEMA_CHECK),@$(SCHEMA_CHECK) || { echo "Databáze $(DB_NAME) z migrací neodpovídá entitám ani tabulkám knihoven (výše) - chybí migrace: make migrations-diff" >&2; [ "$(STAGE)" != ci ]; })
+	$(if $(filter 1,$(SCHEMA_CHECK)),@$(SCHEMA_CHECK_RUN))
+
+# Rozdíl DB proti entitám a tabulkám knihoven ve schématu (schema-tool:update --dump-sql, jeden příkaz na řádek).
+# Pád příkazu (chyba aplikace) je chyba i lokálně, rozdíl jen v CI.
+SCHEMA_CHECK_RUN = out=$$($(APP) orm:schema-tool:update --dump-sql) || { printf '%s\n' "$$out"; exit 1; }; \
+	diff=$$(printf '%s\n' "$$out" | grep -E '^[[:space:]]*(CREATE|ALTER|DROP|RENAME)[[:space:]]' | grep -vw '$(MIGRATIONS_TABLE)' || true); \
+	[ -z "$$diff" ] || { printf '%s\n' "$$diff"; \
+		echo "Databáze $(DB_NAME) z migrací neodpovídá entitám ani tabulkám knihoven (výše) - chybí migrace: make migrations-diff" >&2; \
+		[ "$(STAGE)" != ci ]; }
 
 ################################################################################
 # Testy (Codeception)
