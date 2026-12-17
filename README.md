@@ -156,7 +156,8 @@ a `reload-consumers` se opakují pro každý projekt s `APP_ENV=project/<název>
 |---|---|
 | `MIGRATIONS_LOCAL_BEFORE`, `MIGRATIONS_LOCAL_AFTER` | lokálně před a po migracích každého projektu (např. založení DB, nalití dat) |
 | `MIGRATIONS_AFTER` | po migracích každého projektu na všech stagích, ne v dry-runu |
-| `BACKGROUND_QUEUE_SCHEMA` | tabulka fronty adt/background-queue (`background-queue:update-schema`) po migracích každého projektu (ne v dry-runu) a po `db-recreate` - knihovna ji sama nezakládá ani nemění. Výchozí, když projekt má `vendor/adt/background-queue`; prázdné = vypnuto |
+| `BACKGROUND_QUEUE_SCHEMA` | tabulka fronty adt/background-queue (`background-queue:update-schema`) po migracích každého projektu (ne v dry-runu) a po `db-recreate` - knihovna ji sama nezakládá ani nemění. Výchozí, když projekt má `vendor/adt/background-queue` a nemá Doctrine migrace s ORM; s nimi tabulku dává do schématu entit `Doctrine\SchemaSubscriber` knihovny (>= 6.2) a její změny chodí migracemi projektu (`migrations-diff`, plán deploye, maintenance okno). Prázdné = vypnuto |
+| `SCHEMA_CHECK` | po `db-recreate` (každého projektu, i testovací DB) `orm:schema-tool:update --dump-sql`: DB z dumpu a migrací musí odpovídat entitám a tabulkám, které knihovny přidávají do schématu (tabulku `MIGRATIONS_TABLE`, výchozí `doctrine_migrations`, vynechá). Na stage `ci` rozdíl (chybějící migrace) cíl shodí, lokálně ho jen vypíše. Výchozí `1` s ORM a migracemi; záměrné výjimky (tabulky bez entit) patří do `schemaAssetsFilter` spojení (nettrine/dbal). Prázdné = vypnuto |
 | `migrations-before::`, `migrations-after::` | jednou před a po všech (např. společná DB); `MIGRATIONS_DRY_RUN` si hlídají samy |
 
 Příklad (adt-dent, kliniky s vlastními DB a společná DB):

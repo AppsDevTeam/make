@@ -142,8 +142,12 @@ _clear-temp:
 # Projektové kroky (příkazy shellu, běží s APP_ENV daného projektu):
 # - MIGRATIONS_LOCAL_BEFORE / MIGRATIONS_LOCAL_AFTER - lokálně před a po migracích (založení DB, data)
 # - MIGRATIONS_AFTER - po migracích na všech stagích, ne v dry-runu
-# - BACKGROUND_QUEUE_SCHEMA - tabulka fronty adt/background-queue po migracích (ne v dry-runu) i po db-recreate;
-#   knihovna ji sama nezakládá ani nemění, projekt s frontou ji tak má bez vlastního kroku (prázdné = vypnuto)
+# - BACKGROUND_QUEUE_SCHEMA - tabulka fronty adt/background-queue po migracích (ne v dry-runu) i po db-recreate,
+#   jen bez Doctrine migrací: s ORM a migracemi ji do schématu entit dává Doctrine\SchemaSubscriber knihovny
+#   (>= 6.2) a její změny chodí migracemi projektu (plán deploye, maintenance okno) - update-schema by v CI
+#   chybějící migraci zamaskoval a na serveru pustil DDL bez schválení (prázdné = vypnuto)
+# - SCHEMA_CHECK - po db-recreate kontrola, že DB z migrací odpovídá entitám (a tabulkám knihoven ve schématu,
+#   např. fronta): chybějící migraci v CI shodí, lokálně jen vypíše (prázdné = vypnuto)
 # Kroky jednou za celé migrace: migrations-before:: a migrations-after:: v makefilu projektu
 # (MIGRATIONS_DRY_RUN si hlídají samy).
 
@@ -154,7 +158,12 @@ MIGRATIONS_COMMAND ?= migrations
 MIGRATIONS = $(APP) $(MIGRATIONS_COMMAND):migrate --no-interaction --allow-no-migration -vv
 MIGRATIONS_FILE = /tmp/migrations-$(PROJECT_NAME)-$(MIGRATIONS_COMMAND)
 MIGRATIONS_LABEL ?= $(APP_ENV)
-BACKGROUND_QUEUE_SCHEMA ?= $(if $(wildcard vendor/adt/background-queue),$(APP) background-queue:update-schema)
+DOCTRINE_SCHEMA = $(and $(filter 1,$(MIGRATIONS_ENABLED)),$(wildcard vendor/doctrine/orm))
+BACKGROUND_QUEUE_IN_MIGRATIONS = $(and $(DOCTRINE_SCHEMA),$(wildcard vendor/adt/background-queue/src/Doctrine/SchemaSubscriber.php))
+BACKGROUND_QUEUE_SCHEMA ?= $(if $(BACKGROUND_QUEUE_IN_MIGRATIONS),,$(if $(wildcard vendor/adt/background-queue),$(APP) background-queue:update-schema))
+SCHEMA_CHECK ?= $(if $(DOCTRINE_SCHEMA),1)
+# Tabulka Doctrine Migrations - entita ji nemapuje, schema-tool by ji chtěl smazat
+MIGRATIONS_TABLE ?= doctrine_migrations
 
 # Pro každý projekt z PROJECTS (nebo jednou bez APP_ENV) v subshellu s APP_ENV=project/<p> pustí $(2),
 # před ním vypíše "== $(1): <p> ==". Proměnná pro make v podřízeném volání: $$APP_ENV_ARG.
@@ -288,6 +297,15 @@ else
 endif
 	$(if $(filter 1,$(MIGRATIONS_ENABLED)),@$(MIGRATIONS))
 	$(if $(BACKGROUND_QUEUE_SCHEMA),@$(BACKGROUND_QUEUE_SCHEMA))
+	$(if $(filter 1,$(SCHEMA_CHECK)),@$(SCHEMA_CHECK_RUN))
+
+# Rozdíl DB proti entitám a tabulkám knihoven ve schématu (schema-tool:update --dump-sql, jeden příkaz na řádek).
+# Pád příkazu (chyba aplikace) je chyba i lokálně, rozdíl jen v CI.
+SCHEMA_CHECK_RUN = out=$$($(APP) orm:schema-tool:update --dump-sql) || { printf '%s\n' "$$out"; exit 1; }; \
+	diff=$$(printf '%s\n' "$$out" | grep -E '^[[:space:]]*(CREATE|ALTER|DROP|RENAME)[[:space:]]' | grep -vw '$(MIGRATIONS_TABLE)' || true); \
+	[ -z "$$diff" ] || { printf '%s\n' "$$diff"; \
+		echo "Databáze $(DB_NAME) z migrací neodpovídá entitám ani tabulkám knihoven (výše) - chybí migrace: make migrations-diff" >&2; \
+		[ "$(STAGE)" != ci ]; }
 
 ################################################################################
 # Testy (Codeception)
