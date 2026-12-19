@@ -110,6 +110,12 @@ _env-unlocked:
 	@for file in .env docker/.env project/.env; do \
 		sed -i.bak "/^USER=/s/USER=.*/USER=`id -u`:`id -g`/" $$file && rm $$file.bak; \
 	done
+	@# Obálky adt/docker-binaries pošlou do kontejneru z prostředí volajícího jen proměnné, které .env má
+	@# (envs= nulují, SEC-002) - bez řádku by TEST_SHARD a TEST_DB_NAME z TEST_ENV do PHP nedošly a části
+	@# suity i suita Integration by testovaly nad společnou testovací DB
+	@for name in TEST_SHARD TEST_DB_NAME; do \
+		grep -q "^$$name=" project/.env || printf '\n%s=\n' "$$name" >> project/.env; \
+	done
 	@$(SUBMAKE) _tls-cert
 	@$(MAKE) --no-print-directory _env-after
 
