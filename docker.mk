@@ -160,4 +160,12 @@ _docker-common:
 
 	$(DOCKER_COMPOSE) build --pull
 
+	@# Řada image (`8.5-15`, `1.31-1`) je plovoucí tag: `build --pull` obnoví jen základ stavěných image,
+	@# nginx a composer by zůstaly na dřív stažené kopii. Datový tag se nemění, chybějící stáhne `up`.
+	@$(DOCKER_COMPOSE) --profile '*' config --images | grep '^appsdevteam/' | grep -vE -- '-[0-9]{8}(-|$$)' | sort -u \
+		| while IFS= read -r image; do \
+			docker image inspect "$$image" > /dev/null 2>&1 || continue; \
+			docker pull -q "$$image" || echo "$$image: nepodařilo se ověřit novější vydání, zůstává stažená kopie" >&2; \
+		done
+
 include $(ADT_MAKE_SELF)end.mk

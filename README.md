@@ -212,7 +212,8 @@ a `ci`**, jinde končí chybou: na serverech kontejnery spravuje `dupd` (adt/doc
 volá sám; root `dupd -u <projekt> up`), protože `~/docker` patří účtu projektu a root, který v něm
 spustí make nebo `docker compose`, vykoná jeho kód. Kontrola `_docker-local-only` je až cíl: `docker/makefile`,
 `.env` (i `ADT_MAKE_DEV` pro `include`) a `.make/` root vyhodnotí už při parsování, takže před eskalací
-nechrání - root v `~/docker` make ani `docker compose` nespouští nikdy. Před `up` zastaví služby z `DOCKER_STOP_BEFORE_UP` (default
+nechrání - root v `~/docker` make ani `docker compose` nespouští nikdy. `docker-up` a `docker-upd` stáhnou
+novější vydání image appsdevteam/* zadaných řadou (`8.5-15`), `docker-upd-no-pull` ne. Před `up` zastaví služby z `DOCKER_STOP_BEFORE_UP` (default
 `supervisor`, jen pokud ji compose projektu má), aby consumery během přetvoření fronty nepadaly ve
 smyčce. `audit-image` (Trivy `TRIVY_IMAGE` připnutý digestem; skenuje archiv z `docker save`, socket Dockeru nedostane):
 od 1.24 bez `IMAGE` všechny image služeb compose projektu (`docker compose config --images` pro `STAGE` -
