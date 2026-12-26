@@ -324,8 +324,10 @@ TEST_SUITES ?= $(sort $(basename $(basename $(notdir $(wildcard tests/*.suite.ym
 #
 # Suita s TEST_SHARDS_<Suite> = N běží rozdělená na N souběžných částí (po celých Cestech,
 # bin/test-shard-files; log tests/_output/<Suite>-<i>.log). Každá část má env TEST_SHARD=i - podle něj si projekt
-# oddělí data (např. vlastní DB) - a vlastní Playwright server (playwright_1 … v docker-compose.local.yml):
-# server drží jediný prohlížeč, souběžné běhy by si ho přebíraly.
+# oddělí data (např. vlastní DB) a modul Playwright receptu nette (od v1.38.1) vybere vlastní server
+# playwright_<i> (playwright_1 … v docker-compose.local.yml): server drží jediný prohlížeč, souběžné běhy by si ho
+# přebíraly. Server se nepřepisuje volbou -o: jiná konfigurace modulů dává každé části jiný otisk actora
+# a Codeception by soubor tests/Support/_generated/<Actor>Actions.php přepisoval ve všech částech naráz.
 # TEST_ENV_<Suite> a TEST_BEFORE_<Suite> dostanou v $(1) číslo části (bez rozdělení prázdné).
 #
 # Testovací DB (APP_TEST=1, aplikace ji bere z env TEST_DB_NAME přes testDbName adt/configurator): TEST_DB je
@@ -371,9 +373,8 @@ test:
 	@$(call test_run_jobs,$(test_jobs))
 
 # Jedna suita (nebo její část: SHARD=i/N) s vlastní výstupní složkou - paralelní běhy by si
-# jinak přepisovaly screenshoty a seznam spadlých testů (tests/_output/failed). Část i jede
-# přes vlastní Playwright server playwright_<i> (hlavní playwright zůstává samostatným během).
-test_shard_index = $(firstword $(subst /, ,$(SHARD)))
+# jinak přepisovaly screenshoty a seznam spadlých testů (tests/_output/failed). Server playwright_<i>
+# vybírá modul Playwright receptu podle env TEST_SHARD (make test ho části posílá v TEST_ENV).
 # Část suity = skupina ze souboru se seznamem jejích Cestů (bin/test-shard-files dělí po celých
 # souborech, codecept --shard by rozdělil i testy jednoho Cestu, které na sobě závisí)
 test_shard_file = tests/_output/shards/$(1)-$(subst /,-of-,$(SHARD))
@@ -384,7 +385,7 @@ test_shard_prepare = $(if $(SHARD),mkdir -p tests/_output/shards && $(ADT_MAKE_S
 test_suite_shards = $(if $(SHARD),,$(filter-out 1,$(or $(TEST_SHARDS_$(SUITE)),1)))
 test-suite:
 	$(if $(test_suite_shards),@$(call test_run_jobs,$(foreach i,$(shell seq 1 $(test_suite_shards)),$(SUITE)-$(i))),@mkdir -p tests/_output/$(or $(TEST_OUTPUT),$(SUITE)))
-	$(if $(test_suite_shards),,$(call test_shard_prepare,$(SUITE)) $(if $(TEST_ENV),$(TEST_ENV) envs="$$(printf '%s\n' $(TEST_ENV))") $(CODECEPT_RUN) -o "paths: output: tests/_output/$(or $(TEST_OUTPUT),$(SUITE))" $(call test_shard_args,$(SUITE)) $(if $(SHARD),-o "modules: config: Playwright: pw_server: http://playwright_$(test_shard_index):8191") $(SUITE))
+	$(if $(test_suite_shards),,$(call test_shard_prepare,$(SUITE)) $(if $(TEST_ENV),$(TEST_ENV) envs="$$(printf '%s\n' $(TEST_ENV))") $(CODECEPT_RUN) -o "paths: output: tests/_output/$(or $(TEST_OUTPUT),$(SUITE))" $(call test_shard_args,$(SUITE)) $(SUITE))
 
 # Testovací DB z TEST_DB_NAME (make test-unit TEST_DB_NAME=...) jde do PHP kontejneru
 test-unit:
