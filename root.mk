@@ -119,16 +119,18 @@ _env-unlocked:
 	@$(SUBMAKE) _tls-cert
 	@$(MAKE) --no-print-directory _env-after
 
-# Self-signed certifikát pro HTTPS nginxu na stage local a ci (stage/<stage>.conf, 443 a 1420).
+# Self-signed certifikát pro HTTPS webu na stage local a ci (443 a 1420).
 # Necommituje se (privátní klíč v gitu hlásí každý sken secrets a byl stejný ve všech projektech),
 # vznikne tady, jen když chybí: pro PROJECT_URL z docker/.env (víc domén čárkou: CN = první,
 # SAN všechny), se SAN (bez něj ho prohlížeč
 # neuzná ani po ručním přidání do důvěryhodných), na 10 let. Na main TLS řeší reverse proxy.
-TLS_CERT_DIR ?= docker/nginx/etc/nginx/conf.d
+# Recept frankenphp (adt/recipes) má certifikát v docker/frankenphp/tls, nginx ve svém conf.d.
+TLS_CERT_DIR ?= $(if $(wildcard docker/frankenphp/tls),docker/frankenphp/tls,docker/nginx/etc/nginx/conf.d)
+TLS_CERT_NAME ?= $(if $(wildcard docker/frankenphp/tls),selfsigned,nginx-selfsigned)
 .PHONY: _tls-cert
 _tls-cert:
 	@if [ "$(STAGE)" = local ] || [ "$(STAGE)" = ci ]; then \
-		crt=$(TLS_CERT_DIR)/nginx-selfsigned.crt; key=$(TLS_CERT_DIR)/nginx-selfsigned.key; \
+		crt=$(TLS_CERT_DIR)/$(TLS_CERT_NAME).crt; key=$(TLS_CERT_DIR)/$(TLS_CERT_NAME).key; \
 		if [ ! -f "$$crt" ] || [ ! -f "$$key" ]; then \
 			hosts=$$(sed -n 's/^PROJECT_URL=//p' docker/.env | tail -1 | tr -d '"' | tr ',' ' '); hosts=$${hosts:-localhost}; \
 			cn=$${hosts%% *}; san=$$(for h in $$hosts; do printf 'DNS:%s,' $$h; done); \
