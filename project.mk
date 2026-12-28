@@ -109,8 +109,9 @@ _clear-autoload:
 # s cistou opcache. Kdyz kontejner nebezi vubec, `de php true` selze a reset spadne jako driv.
 #
 # OPCACHE_RESET = 0: v kontejneru php neni PHP-FPM (dlouho bezici CLI proces, napr. WebSocket server) -
-# cachetool by se nemel kam pripojit a novy kod nacte az restart procesu.
-OPCACHE_RESET ?= 1
+# cachetool by se nemel kam pripojit a novy kod nacte az restart procesu. Stejne tak FrankenPHP (PHP_VARIANT):
+# lokalne zmeny pozna validate_timestamps, na produkci se meni cely kontejner.
+OPCACHE_RESET ?= $(if $(filter frankenphp,$(PHP_VARIANT)),0,1)
 OPCACHE_RESET_ATTEMPTS ?= 5
 _clear-opcache:
 	@[ "$(OPCACHE_RESET)" = 1 ] || exit 0; \

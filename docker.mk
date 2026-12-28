@@ -8,7 +8,7 @@ DOCKER_COMPOSE ?= docker compose -f docker-compose.yml -f docker-compose.$(STAGE
 
 # Sdílená Traefik proxy (adt/local-proxy) je lokálně volitelná. Když běží nebo je naklonovaná
 # (hledá se v ~, případně LOCAL_PROXY_DIR=<cesta>), jde HTTP/HTTPS přes ni podle domény
-# (docker-compose.local-proxy.yml); jinak nginx publikuje 80/443 sám na PROJECT_IP.
+# (docker-compose.local-proxy.yml); jinak web publikuje 80/443 sám na PROJECT_IP.
 # LOCAL_PROXY=1 / LOCAL_PROXY=0 volbu vynutí (izolovaná druhá instance má 0).
 # Proměnné jsou `:=` - `export` na začátku souboru by jinak `find` pouštěl u každého řádku
 # receptu. `find` běží, jen když proxy neběží, cesta není zadaná a proxy není vypnutá.
@@ -46,8 +46,8 @@ docker-upd-no-pull: _docker-local-only _docker-stop-before-up
 # `--force-recreate` přetvoří i frontu (rabbitmq), zatímco consumery v supervisoru dál běží - během
 # té díry se restartují ve smyčce a každý pád zaloguje "Unable to connect" (depends_on platí jen při
 # startu, ne při recreate pod běžícím dependentem). Proto se zastaví předem, `up` je pustí znovu.
-# Jen služby, které projekt v compose má.
-DOCKER_STOP_BEFORE_UP ?= supervisor
+# Jen služby, které projekt v compose má; s FrankenPHP běží consumery v kontejneru webu.
+DOCKER_STOP_BEFORE_UP ?= supervisor frankenphp
 _docker-stop-before-up:
 	@have=$$($(DOCKER_COMPOSE) config --services 2>/dev/null); \
 	stop=$$(for s in $(DOCKER_STOP_BEFORE_UP); do printf '%s\n' "$$have" | grep -qxF "$$s" && echo "$$s"; done); \
@@ -140,7 +140,7 @@ _docker-common:
 			exit 1; \
 		fi; \
 		if [ "$(LOCAL_PROXY)" != 1 ]; then \
-			echo "Bez sdílené proxy (adt/local-proxy): nginx publikuje 80/443 na $(PROJECT_IP)"; \
+			echo "Bez sdílené proxy (adt/local-proxy): web publikuje 80/443 na $(PROJECT_IP)"; \
 		elif [ -z "$(LOCAL_PROXY_RUNNING)" ]; then \
 			if [ -z "$(LOCAL_PROXY_DIR)" ]; then \
 				echo "LOCAL_PROXY=1, ale klon local-proxy jsem nenašel - git clone ssh://git@git.appsdevteam.com:2222/adt/local-proxy.git, případně LOCAL_PROXY_DIR=<cesta> (viz README)" >&2; \
