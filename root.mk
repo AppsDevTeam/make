@@ -79,6 +79,11 @@ _env-unlocked:
 	@# PHP načítá všechna ini v conf.d - pryč ini předchozí stage i stagí, které chytila maska
 	@# výše jako podřetězec (STAGE=dev zkopíruje i default.csob-dev.ini); zůstane jen aktuální
 	@find docker/php/usr/local/etc/php/conf.d -name 'default.*.ini' ! -name 'default.$(STAGE).ini' -delete 2>/dev/null || true
+	@# Pracovní kopie stage nginx, která už v config/ není (server stage má image appsdevteam/nginx) - start
+	@# nginx dává souboru projektu přednost a zůstal by na staré konfiguraci
+	@for f in docker/nginx/etc/nginx/conf.d/stage/*.conf; do \
+		if [ -f "$$f" ] && [ ! -f "config/$$f" ]; then rm -f "$$f"; fi; \
+	done
 
 	@# Poslední vrstva: config/[<dir>/].env.<stage>.secrets (gitignore) se skutečnými hodnotami vývojáře -
 	@# v gitu jsou pro local a ci jen dummy hodnoty (projekt se rozjede bez klíčů), poslední výskyt vyhrává.
@@ -237,31 +242,39 @@ secrets-scan:
 ################################################################################
 # Konfigurace nginx
 
-# nginx -t pro každou stage ze stage/<stage>.conf v config/ stejným docker/nginx/start.sh, jakým startuje kontejner
-# (adt/recipes >= 1.33.0; starší recepty start nemají, cíl je pak přeskočí). Bez local a ci - ty startuje každý
-# make docker-upd i CI. Duplicitní location z include/app projektu a šablony receptu (v1.32.6) jinak prošla až
-# do publishe a nginx skončil v restart smyčce. Bez sítě: jména ze statických *_pass a upstream server
-# (php:9000 starších konfigurací) dostanou 127.0.0.1, jinak by nginx -t skončil na host not found. Pod rootem
-# (CI) jako nobody: root nginx -t chownuje dočasné adresáře a bez capabilities skončí na Operation not permitted.
+# nginx -t pro každou stage stejným start.sh, jakým startuje kontejner: z image appsdevteam/nginx (projekt má jen
+# svoje soubory v conf.d), nebo docker/nginx/start.sh starších receptů (>= 1.33.0; ještě starší start nemají,
+# cíl je přeskočí). Bez local a ci - ty startuje každý make docker-upd i CI. Duplicitní location z include/app
+# projektu a šablony (v1.32.6) jinak prošla až do publishe a nginx skončil v restart smyčce. Bez sítě: jména ze
+# statických *_pass a upstream server (php:9000 starších konfigurací) dostanou 127.0.0.1, jinak by nginx -t
+# skončil na host not found. Pod rootem (CI) jako nobody: root nginx -t chownuje dočasné adresáře a bez
+# capabilities skončí na Operation not permitted.
 NGINX_CHECK_DIR = config/docker/nginx/etc/nginx/conf.d/stage
-NGINX_CHECK_STAGES ?= $(filter-out local ci,$(basename $(notdir $(filter-out %.app.conf,$(wildcard $(NGINX_CHECK_DIR)/*.conf)))))
+NGINX_CHECK_STAGES ?= $(filter-out local ci common skeleton %.secrets,$(if $(wildcard docker/nginx/start.sh), \
+	$(basename $(notdir $(filter-out %.app.conf,$(wildcard $(NGINX_CHECK_DIR)/*.conf)))), \
+	$(patsubst config/.env.%,%,$(wildcard config/.env.*))))
 .PHONY: nginx-check
 nginx-check:
 	@set -e; \
-	if [ ! -f docker/nginx/start.sh ]; then echo "nginx-check: projekt nemá docker/nginx/start.sh (adt/recipes < 1.33.0), přeskočeno"; exit 0; fi; \
-	if [ -z "$(NGINX_CHECK_STAGES)" ]; then echo "nginx-check: žádná stage v $(NGINX_CHECK_DIR)"; exit 0; fi; \
+	mounts=; \
+	if [ -f docker/nginx/start.sh ]; then \
+		mounts="-v $(CURDIR)/docker/nginx/start.sh:/etc/nginx/start.sh:ro -v $(CURDIR)/docker/nginx/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"; \
+	elif ! grep -qs '/etc/nginx/start\.sh' docker/docker-compose.yml; then \
+		echo "nginx-check: nginx projektu nestartuje přes start.sh (adt/recipes < 1.33.0), přeskočeno"; exit 0; \
+	fi; \
+	if [ -z "$(NGINX_CHECK_STAGES)" ]; then echo "nginx-check: žádná stage (config/.env.<stage>)"; exit 0; fi; \
 	image=$$(sed -n 's/^NGINX_IMAGE=//p' $(wildcard config/.env.skeleton config/.env.common) | tail -n1 | tr -d '"'); \
 	[ -n "$$image" ] || { echo "nginx-check: NGINX_IMAGE chybí v config/.env.skeleton" >&2; exit 1; }; \
 	hosts=$$(grep -rhoE '((proxy|fastcgi|uwsgi|scgi|grpc)_pass|^[[:space:]]*server)[[:space:]]+([a-z]+://)?[A-Za-z0-9_.-]+[:/;]' \
 		docker/nginx/etc/nginx $(NGINX_CHECK_DIR) 2>/dev/null \
 		| sed -E 's/.*[[:space:]]([a-z]+:\/\/)?([A-Za-z0-9_.-]+)[:/;]$$/\2/' | grep -vxE '[0-9.]+|https?|grpcs?' | sort -u); \
+	if [ -d "$(NGINX_CHECK_DIR)" ]; then mounts="$$mounts -v $(CURDIR)/$(NGINX_CHECK_DIR):/etc/nginx/conf.d/stage:ro"; \
+	else mounts="$$mounts --tmpfs /etc/nginx/conf.d/stage"; fi; \
 	docker run --rm --network none $$(for h in $$hosts; do printf -- '--add-host %s:127.0.0.1 ' $$h; done) \
 		--read-only --tmpfs /tmp --tmpfs /etc/nginx/generated:mode=1777 -u "$$([ "$$(id -u)" != 0 ] && echo "$$(id -u):$$(id -g)" || echo 65534:65534)" --cap-drop ALL \
-		-v "$(CURDIR)/docker/nginx/etc/nginx/conf.d:/etc/nginx/conf.d:ro" \
-		-v "$(CURDIR)/$(NGINX_CHECK_DIR):/etc/nginx/conf.d/stage:ro" \
-		-v "$(CURDIR)/docker/nginx/etc/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
-		-v "$(CURDIR)/docker/nginx/start.sh:/etc/nginx/start.sh:ro" \
+		-v "$(CURDIR)/docker/nginx/etc/nginx/conf.d:/etc/nginx/conf.d:ro" $$mounts \
 		appsdevteam/nginx:$$image bash -c 'failed=; \
+			[ -f /etc/nginx/start.sh ] || { echo "nginx-check: image nemá /etc/nginx/start.sh, stáhnout novější (docker pull)" >&2; exit 1; }; \
 			for stage; do \
 				if out=$$(bash /etc/nginx/start.sh "$$stage" --test 2>&1); then echo "nginx-check: $$stage OK"; \
 				else printf "nginx-check: %s CHYBA\n%s\n" "$$stage" "$$(printf "%s\n" "$$out" | grep -v "^[0-9]\{4\}/")" >&2; failed=1; fi; \
