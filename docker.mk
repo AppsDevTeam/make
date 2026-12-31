@@ -35,26 +35,34 @@ docker-down: _docker-local-only
 	$(DOCKER_COMPOSE) down
 
 docker-up: _docker-local-only _docker-common _docker-stop-before-up
-	$(DOCKER_COMPOSE) up --force-recreate --build
+	$(DOCKER_COMPOSE) up $(DOCKER_UP_FLAGS) --force-recreate --build
 
 docker-upd: _docker-local-only _docker-common _docker-stop-before-up
-	$(DOCKER_COMPOSE) up -d --force-recreate --build
+	$(DOCKER_COMPOSE) up -d $(DOCKER_UP_FLAGS) --force-recreate --build
 
-docker-upd-no-pull: _docker-local-only _docker-stop-before-up
-	$(DOCKER_COMPOSE) up -d --force-recreate --build
+docker-upd-no-pull: _docker-local-only _docker-composer-files _docker-stop-before-up
+	$(DOCKER_COMPOSE) up -d $(DOCKER_UP_FLAGS) --force-recreate --build
 
 # `--force-recreate` přetvoří i frontu (rabbitmq), zatímco consumery v supervisoru dál běží - během
 # té díry se restartují ve smyčce a každý pád zaloguje "Unable to connect" (depends_on platí jen při
 # startu, ne při recreate pod běžícím dependentem). Proto se zastaví předem, `up` je pustí znovu.
 # Jen služby, které projekt v compose má; s FrankenPHP běží consumery v kontejneru webu.
-DOCKER_STOP_BEFORE_UP ?= supervisor frankenphp
+DOCKER_STOP_BEFORE_UP ?= supervisor frankenphp app
 _docker-stop-before-up:
 	@have=$$($(DOCKER_COMPOSE) config --services 2>/dev/null); \
 	stop=$$(for s in $(DOCKER_STOP_BEFORE_UP); do printf '%s\n' "$$have" | grep -qxF "$$s" && echo "$$s"; done); \
 	[ -z "$$stop" ] || $(DOCKER_COMPOSE) stop $$stop || true
 
 _docker-upd-no-build: _docker-local-only
-	$(DOCKER_COMPOSE) up -d --force-recreate
+	$(DOCKER_COMPOSE) up -d $(DOCKER_UP_FLAGS) --force-recreate
+
+# composer.json a composer.lock pro php/Dockerfile (install-composer-extensions) - mimo build context ./php.
+# Lokálně je project/ plochý adresář vedle docker/, zkopírujeme je odtud (CI builduje přes `docker build`
+# a kopíruje si je samo). Na produkci je nakopíruje deploy spolu s docker/ - tam ../project neexistuje jako plochý
+# adresář (je to strom s releases/current), takže zůstane to, co tam dal deploy.
+.PHONY: _docker-composer-files
+_docker-composer-files:
+	@[ -f ../project/composer.json ] && cp ../project/composer.json ../project/composer.lock php/ || true
 
 # Kontejnery na serverech spravuje dupd (adt/docker-binaries: `sudo dupd build|up` z účtu
 # projektu, root `dupd -u <projekt> up`, deploy ho volá sám), ne tyhle cíle. ~/docker (makefile,
@@ -116,7 +124,7 @@ audit-image:
 ################################################################################
 # HELPERS
 
-_docker-common:
+_docker-common: _docker-composer-files
 	@# eohd (docker/bin/eohd projektů do adt/make 1.0.x) poslouchal na všech rozhraních a příkazy
 	@# z portu NC_PORT pouštěl přes eval - kdokoli ze stejné sítě mohl spustit příkaz na stroji
 	@# vývojáře. Nahrazovat se nebude (otevíral jen laděnku konzole v prohlížeči hostu, a to
@@ -149,14 +157,6 @@ _docker-common:
 			$(SUBMAKE) -C "$(LOCAL_PROXY_DIR)" up; \
 		fi; \
 	fi
-
-	@# composer.json a composer.lock pro php/Dockerfile (install-composer-extensions) - mimo
-	@# build context ./php. Lokálně je project/ plochý adresář vedle docker/, zkopírujeme je
-	@# odtud (CI builduje přes `docker build` a kopíruje si je samo v .gitlab-ci.yml).
-	@# Na produkci je nakopíruje deploy.php spolu s docker/ složkou - tam ../project
-	@# neexistuje jako plochý adresář (je to Deployerem spravovaný strom s releases/current),
-	@# takže se tahle kopie přeskočí a zůstane to, co tam dal deploy.
-	@[ -f ../project/composer.json ] && cp ../project/composer.json ../project/composer.lock php/ || true
 
 	$(DOCKER_COMPOSE) build --pull
 

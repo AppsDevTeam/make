@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "dependencies": {
+    "adt-codeception-playwright": "https://github.com/AppsDevTeam/codeception-playwright/archive/refs/tags/v1.1.0.tar.gz"
+  },
+  "overrides": {
+    "playwright": "1.64.1"
+  }
+}
