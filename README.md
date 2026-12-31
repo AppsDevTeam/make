@@ -149,6 +149,10 @@ ani compose. `make config` (`_env` na stage `local` a `ci`) složku vytvoří ce
 
 Stejné proměnné dává platforma na serveru, konfigurace databáze a úložiště proto může být pro všechny stage jedna.
 
+Konzumery (`workers`) běží v kontejneru aplikace od jeho startu, tedy i před `make init`. `init` je proto na začátku zastaví
+a nakonec pustí; projekt, který v `init-after` zakládá databázi jen když chybí, má za chybějící brát i databázi bez migrací
+(konzumer fronty nad databází si svou tabulku založí sám).
+
 ## Aplikace (`project.mk`)
 
 | Cíl | |
