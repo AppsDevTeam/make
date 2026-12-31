@@ -125,6 +125,34 @@ Deploy (`make deploy`, `deploy-publish`, `deploy-unlock -- <stage>`) je v
 [adt/docker-deployer](https://github.com/AppsDevTeam/docker-deployer) (`make/deploy.mk`), verze
 cílů musí sedět s receptem.
 
+## Projekt s `app.yml`
+
+Projekt s `project/app.yml` (formát v README [docker-php](https://github.com/AppsDevTeam/docker-php)) nemá v gitu `docker/`
+ani compose. `make config` (`_env` na stage `local` a `ci`) složku vytvoří celou, i s `.gitignore`, který ji ignoruje:
+
+- `docker-compose.yml` z `app.yml` (`app/compose.py`, běží v image aplikace, která soubor i zkontroluje), ostatní soubory
+  z `app/docker/`. Ručně se nic neupravuje, po změně `app.yml` stačí `make config && make docker-upd`.
+- `type` a `server` určují `PHP_IMAGE` a `PHP_VARIANT` ve všech `.env`, hodnota z receptu neplatí.
+- Kontejner aplikace je `<PROJECT_NAME>_php` (služba `app`), kód má připojený ze složky.
+- `docker-up*` odstraní kontejnery služeb, které compose už nezná (`--remove-orphans`): při přechodu z vlastního compose drží
+  jméno `<PROJECT_NAME>_php` stará služba `php`.
+- Domény webu jsou proměnné uvedené jako klíče v `project/config/hosts.neon`: z nich je `WEB_HOSTS` v `docker/.env`, jména
+  v síti compose, certifikát i pravidla lokální proxy.
+
+| `app.yml` | Služba | Aplikace dostane |
+|---|---|---|
+| `relationships: postgres` | `postgres` (data v `docker/.postgres`, v CI v paměti), přihlášení `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD`, výchozí `app` | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `DATABASE_URL` |
+| `relationships: s3` | `garage` (data v `docker/.garage`) | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
+| `relationships: ffmpeg` | `video` | `FFMPEG_URL` |
+| `dev: mailpit` | `mailpit`, SMTP na 1025, schránka na `http://<PROJECT_IP>:8025` | |
+| `dev: playwright` | `playwright`, lokálně i `playwright_1` až `playwright_4` | |
+
+Stejné proměnné dává platforma na serveru, konfigurace databáze a úložiště proto může být pro všechny stage jedna.
+
+Konzumery (`workers`) běží v kontejneru aplikace od jeho startu, tedy i před `make init`. `init` je proto na začátku zastaví
+a nakonec pustí; projekt, který v `init-after` zakládá databázi jen když chybí, má za chybějící brát i databázi bez migrací
+(konzumer fronty nad databází si svou tabulku založí sám).
+
 ## Aplikace (`project.mk`)
 
 | Cíl | |

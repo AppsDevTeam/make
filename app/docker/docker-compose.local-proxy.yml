@@ -1,0 +1,25 @@
+# Volitelná sdílená Traefik proxy (adt/local-proxy, síť local_proxy) - docker/makefile soubor
+# přidá, jen když proxy běží nebo je naklonovaná (LOCAL_PROXY=1/0 volbu vynutí). HTTP/HTTPS pak
+# routuje proxy podle domény a web 80/443 sám nepublikuje. HTTPS Traefik jen přeposílá
+# (TLS passthrough), certifikát dál řeší web. Port 1420 (testovací režim) zůstává na PROJECT_IP.
+services:
+  app:
+    ports: !override
+      - "${PROJECT_IP:?PROJECT_IP chybi v docker/.env, spust make config}:1420:1420"
+    networks:
+      local_proxy: {}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=local_proxy
+      - traefik.tcp.routers.${PROJECT_NAME}-secure.rule=${LOCAL_PROXY_RULE_SNI:?LOCAL_PROXY_RULE_SNI chybi v docker/.env, spust make config (adt/make >= 1.19)}
+      - traefik.tcp.routers.${PROJECT_NAME}-secure.entrypoints=websecure
+      - traefik.tcp.routers.${PROJECT_NAME}-secure.tls.passthrough=true
+      - traefik.tcp.services.${PROJECT_NAME}-secure.loadbalancer.server.port=443
+      - traefik.http.routers.${PROJECT_NAME}-http.rule=${LOCAL_PROXY_RULE_HTTP:?LOCAL_PROXY_RULE_HTTP chybi v docker/.env, spust make config (adt/make >= 1.19)}
+      - traefik.http.routers.${PROJECT_NAME}-http.entrypoints=web
+      - traefik.http.services.${PROJECT_NAME}-http.loadbalancer.server.port=80
+
+# Sdílená síť proxy, založí ji `make up` v local-proxy (spouští ho make docker-up(d))
+networks:
+  local_proxy:
+    external: true

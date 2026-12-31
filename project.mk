@@ -66,9 +66,23 @@ clear: _clear-opcache _clear-temp _clear-autoload
 
 # Projektové kroky po instalaci (založení a nalití DB apod.): init-after:: v makefilu projektu
 init:
+	@$(MAKE) --no-print-directory _app-workers ACTION=stop
 	$(MAKE) --no-print-directory _install
 	$(MAKE) --no-print-directory build
 	$(MAKE) --no-print-directory init-after
+	@$(MAKE) --no-print-directory _app-workers ACTION=start
+
+# Projekt s app.yml má konzumery ve stejném kontejneru jako web, běží tedy už před migracemi: konzumer fronty nad
+# databází si svou tabulku založí sám a migrace na ní spadne. Workery mají v supervisoru jméno <worker>:<worker>_NN,
+# web dvojtečku nemá.
+.PHONY: _app-workers
+_app-workers:
+ifneq ($(and $(wildcard app.yml),$(filter local ci,$(STAGE))),)
+	@docker exec $(PROJECT_NAME)_php sh -c 'supervisorctl status | sed -n "s/^\([^ :]*\):.*/\1:*/p" | sort -u | xargs -r supervisorctl $(ACTION)' || true
+else
+	@:
+endif
+
 .PHONY: init-after
 init-after::
 	@:

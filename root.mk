@@ -48,7 +48,8 @@ config:
 
 	@# Pravidla routeru lokální proxy (docker-compose.local-proxy.yml receptu core): Traefik bere
 	@# v Host() a HostSNI() jednu doménu, PROJECT_URL jich může mít víc čárkou - rozepíšou se přes ||
-	@hosts=$$(sed -n 's/^PROJECT_URL=//p' docker/.env | tail -n1 | tr -d '"' | tr ',' ' '); http=; sni=; \
+	@# Projekt s app.yml má všechny domény webu ve WEB_HOSTS (_app).
+	@hosts=$$(sed -nE 's/^(PROJECT_URL|WEB_HOSTS)=//p' docker/.env | tail -n1 | tr -d '"' | tr ',' ' '); http=; sni=; \
 	for h in $$hosts; do http="$${http:+$$http || }Host(\`$$h\`)"; sni="$${sni:+$$sni || }HostSNI(\`$$h\`)"; done; \
 	sed -i.bak -e '/^LOCAL_PROXY_RULE_HTTP=/d' -e '/^LOCAL_PROXY_RULE_SNI=/d' docker/.env && rm docker/.env.bak; \
 	printf 'LOCAL_PROXY_RULE_HTTP=%s\nLOCAL_PROXY_RULE_SNI=%s\n' "$$http" "$$sni" >> docker/.env
@@ -69,7 +70,9 @@ ENV_LAYER_CAT ?= $(SUBMAKE) _env-layer FILE=
 _env:
 	@$(ENV_WRAPPER)$(SUBMAKE) _env-unlocked
 _env-unlocked:
+	@mkdir -p docker
 	@for dir in docker project; do \
+		[ -d config/$$dir ] || continue; \
 		find config/$$dir -type f \( -name "*$(STAGE)*" \) ! -name ".env*" | while read src; do \
 			dest="$$dir/$${src#config/$$dir/}"; \
 			mkdir -p "$$(dirname "$$dest")"; \
@@ -103,7 +106,7 @@ _env-unlocked:
 	for dir in docker project; do \
 		tmp=$$(mktemp "$$dir/.env.tmp.XXXXXX"); \
 		{ $(if $(wildcard config/.env.skeleton),cat config/.env.skeleton; printf '\n\n';) cat config/.env.common; } > $$tmp; \
-		printf '\n\n' >> $$tmp && cat config/$$dir/.env.common >> $$tmp; \
+		if [ -f config/$$dir/.env.common ]; then printf '\n\n' >> $$tmp && cat config/$$dir/.env.common >> $$tmp; fi; \
 		printf '\n\n' >> $$tmp && $(ENV_LAYER_CAT)config/.env.$(STAGE) >> $$tmp; \
 		printf '\n\n' >> $$tmp && $(ENV_LAYER_CAT)config/$$dir/.env.$(STAGE) >> $$tmp; \
 		for f in config/.env.$(STAGE).secrets config/$$dir/.env.$(STAGE).secrets; do \
@@ -121,8 +124,33 @@ _env-unlocked:
 	@for name in TEST_SHARD TEST_DB_NAME; do \
 		grep -q "^$$name=" project/.env || printf '\n%s=\n' "$$name" >> project/.env; \
 	done
+	@$(SUBMAKE) _app
 	@$(SUBMAKE) _tls-cert
 	@$(MAKE) --no-print-directory _env-after
+
+# Projekt s project/app.yml nemá v gitu docker/: compose, Dockerfile i makefile kontejnerů tu vzniknou z app.yml
+# (app/ balíčku). Jen local a ci, na serveru kontejner skládá platforma. PHP_IMAGE a PHP_VARIANT určuje app.yml,
+# do .env jdou na konec (poslední výskyt vyhrává) pro composer, obálky adt/docker-binaries a adt/ci.
+.PHONY: _app
+_app:
+ifneq ($(wildcard project/app.yml),)
+ifneq ($(filter local ci,$(STAGE)),)
+	@set -e; php=$$(sed -n 's/^type: *php:\([0-9][0-9.]*-[0-9]*\).*/\1/p' project/app.yml); \
+	server=$$(sed -n 's/^server: *\([a-z]*\).*/\1/p' project/app.yml); server=$${server:-phpfpm}; \
+	[ -n "$$php" ] || { echo "project/app.yml: chybí type: php:<verze>-<revize>" >&2; exit 1; }; \
+	for file in .env docker/.env project/.env; do printf '\nPHP_IMAGE=%s\nPHP_VARIANT=%s\n' "$$php" "$$server" >> $$file; done; \
+	cp -R $(ADT_MAKE_SELF)app/docker/. docker/; printf '*\n' > docker/.gitignore; mkdir -p docker/tls; \
+	hosts=$$(sed -n 's/^\([A-Z][A-Z0-9_]*\):.*/\1/p' project/config/hosts.neon 2>/dev/null \
+		| while read -r name; do sed -n "s/^$$name=//p" docker/.env | tail -n1; done | tr -d '"' | tr ',' '\n' | awk 'NF && !seen[$$0]++' | paste -sd, -); \
+	printf 'WEB_HOSTS=%s\n' "$$hosts" >> docker/.env; \
+	tmp=$$(mktemp docker/.compose.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
+	docker run --rm -i --network none -e STAGE=$(STAGE) -e WEB_HOSTS="$$hosts" --entrypoint python3 "appsdevteam/php:$$php-$$server" \
+		-I -c "$$(cat $(ADT_MAKE_SELF)app/compose.py)" < project/app.yml > "$$tmp"; \
+	chmod 644 "$$tmp"; mv -f "$$tmp" docker/docker-compose.yml; printf 'services: {}\n' > docker/docker-compose.$(STAGE).yml
+endif
+else
+	@:
+endif
 
 # Self-signed certifikát pro HTTPS webu na stage local a ci (443 a 1420).
 # Necommituje se (privátní klíč v gitu hlásí každý sken secrets a byl stejný ve všech projektech),
@@ -130,14 +158,15 @@ _env-unlocked:
 # SAN všechny), se SAN (bez něj ho prohlížeč
 # neuzná ani po ručním přidání do důvěryhodných), na 10 let. Na main TLS řeší reverse proxy.
 # Recept frankenphp (adt/recipes) má certifikát v docker/frankenphp/tls, nginx ve svém conf.d.
-TLS_CERT_DIR ?= $(if $(wildcard docker/frankenphp/tls),docker/frankenphp/tls,docker/nginx/etc/nginx/conf.d)
-TLS_CERT_NAME ?= $(if $(wildcard docker/frankenphp/tls),selfsigned,nginx-selfsigned)
+# Projekt s app.yml ho má v docker/tls.
+TLS_CERT_DIR ?= $(if $(wildcard project/app.yml),docker/tls,$(if $(wildcard docker/frankenphp/tls),docker/frankenphp/tls,docker/nginx/etc/nginx/conf.d))
+TLS_CERT_NAME ?= $(if $(wildcard project/app.yml docker/frankenphp/tls),selfsigned,nginx-selfsigned)
 .PHONY: _tls-cert
 _tls-cert:
 	@if [ "$(STAGE)" = local ] || [ "$(STAGE)" = ci ]; then \
 		crt=$(TLS_CERT_DIR)/$(TLS_CERT_NAME).crt; key=$(TLS_CERT_DIR)/$(TLS_CERT_NAME).key; \
 		if [ ! -f "$$crt" ] || [ ! -f "$$key" ]; then \
-			hosts=$$(sed -n 's/^PROJECT_URL=//p' docker/.env | tail -1 | tr -d '"' | tr ',' ' '); hosts=$${hosts:-localhost}; \
+			hosts=$$(sed -nE 's/^(PROJECT_URL|WEB_HOSTS)=//p' docker/.env | tail -1 | tr -d '"' | tr ',' ' '); hosts=$${hosts:-localhost}; \
 			cn=$${hosts%% *}; san=$$(for h in $$hosts; do printf 'DNS:%s,' $$h; done); \
 			openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$$cn" \
 				-addext "subjectAltName=$${san}DNS:localhost" \
