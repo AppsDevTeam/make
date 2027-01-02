@@ -174,12 +174,16 @@ ani compose. `make config` (`_env` na stage `local` a `ci`) složku vytvoří ce
 | `app.yml` | Služba | Aplikace dostane |
 |---|---|---|
 | `relationships: postgres` | `postgres` (data v `docker/.postgres`, v CI v paměti), přihlášení `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD`, výchozí `app` | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `DATABASE_URL` |
+| `relationships: mysql` | `mysql` (data v `docker/.mysql`, v CI v paměti), databáze `<PROJECT_NAME>`, přihlášení `MYSQL_USER`, `MYSQL_PASSWORD`, výchozí `app`; `root` jen uvnitř kontejneru | `MYSQL_USER`, `MYSQL_PASSWORD` |
+| `relationships: rabbitmq` | `rabbitmq` (data v `docker/.rabbitmq`), správa na `http://<PROJECT_IP>:15672` | `BROKER_USER`, `BROKER_PASSWORD`, výchozí `app` |
+| `relationships: clamav` | `clamav` (signatury v `docker/.clamav`), v CI není | |
 | `relationships: s3` | `garage` (data v `docker/.garage`) | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
 | `relationships: ffmpeg` | `video` | `FFMPEG_URL` |
 | `dev: mailpit` | `mailpit`, SMTP na 1025, schránka na `http://<PROJECT_IP>:8025` | |
 | `dev: playwright` | `playwright`, lokálně i `playwright_1` až `playwright_4` | |
 
-Stejné proměnné dává platforma na serveru, konfigurace databáze a úložiště proto může být pro všechny stage jedna.
+Stejné proměnné pro `postgres`, `s3` a `ffmpeg` dává platforma na serveru, konfigurace databáze a úložiště proto může být pro
+všechny stage jedna. `mysql`, `rabbitmq` a `clamav` jsou na serveru služby hostu (`db`, `rabbitmq`, `clamav`) a přístupy má projekt v `config/`.
 
 Konzumery (`workers`) běží v kontejneru aplikace od jeho startu, tedy i před `make init`. `init` je proto na začátku zastaví
 a nakonec pustí; projekt, který v `init-after` zakládá databázi jen když chybí, má za chybějící brát i databázi bez migrací
