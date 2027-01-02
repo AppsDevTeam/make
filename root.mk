@@ -66,7 +66,8 @@ ENV_LAYER_CAT ?= $(SUBMAKE) _env-layer FILE=
 _env:
 	@$(ENV_WRAPPER)$(SUBMAKE) _env-unlocked
 _env-unlocked:
-	@[ -f project/app.yml ] || { echo "adt/make 3 umí jen projekty s project/app.yml, projekt s vlastním docker/ zůstává na adt/make 2" >&2; exit 1; }
+	@[ ! -f project/app.yml ] || { echo "app.yml patří od adt/make 3.1 do kořene: git mv project/app.yml app.yml" >&2; exit 1; }
+	@[ -f app.yml ] || { echo "adt/make 3 umí jen projekty s app.yml v kořeni, projekt s vlastním docker/ zůstává na adt/make 2" >&2; exit 1; }
 	@old=$$(find config/docker config/project \( -name '.env.*' -o -name '*.neon' \) 2>/dev/null); [ -z "$$old" ] || { \
 		printf 'adt/make 3 čte proměnné jen z config/.env.<stage> a neon z config/<stage>.neon, přesuň (README, Konfigurace):\n%s\n' "$$old" >&2; exit 1; }
 	@mkdir -p docker project/config/stage
@@ -112,9 +113,9 @@ _env-unlocked:
 .PHONY: _app
 _app:
 ifneq ($(filter local ci,$(STAGE)),)
-	@set -e; php=$$(sed -n 's/^type: *php:\([0-9][0-9.]*-[0-9]*\).*/\1/p' project/app.yml); \
-	server=$$(sed -n 's/^server: *\([a-z]*\).*/\1/p' project/app.yml); server=$${server:-phpfpm}; \
-	[ -n "$$php" ] || { echo "project/app.yml: chybí type: php:<verze>-<revize>" >&2; exit 1; }; \
+	@set -e; php=$$(sed -n 's/^type: *php:\([0-9][0-9.]*-[0-9]*\).*/\1/p' app.yml); \
+	server=$$(sed -n 's/^server: *\([a-z]*\).*/\1/p' app.yml); server=$${server:-phpfpm}; \
+	[ -n "$$php" ] || { echo "app.yml: chybí type: php:<verze>-<revize>" >&2; exit 1; }; \
 	for file in .env docker/.env project/.env; do printf '\nPHP_IMAGE=%s\nPHP_VARIANT=%s\n' "$$php" "$$server" >> $$file; done; \
 	cp -R $(ADT_MAKE_SELF)app/docker/. docker/; printf '*\n' > docker/.gitignore; mkdir -p docker/tls; \
 	hosts=$$(sed -n 's/^\([A-Z][A-Z0-9_]*\):.*/\1/p' project/config/hosts.neon 2>/dev/null \
@@ -122,7 +123,7 @@ ifneq ($(filter local ci,$(STAGE)),)
 	printf 'WEB_HOSTS=%s\n' "$$hosts" >> docker/.env; \
 	tmp=$$(mktemp docker/.compose.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
 	docker run --rm -i $(if $(filter ci,$(STAGE)),--pull always) --network none -e STAGE=$(STAGE) -e WEB_HOSTS="$$hosts" --entrypoint python3 "appsdevteam/php:$$php-$$server" \
-		-I -c "$$(cat $(ADT_MAKE_SELF)app/compose.py)" < project/app.yml > "$$tmp"; \
+		-I -c "$$(cat $(ADT_MAKE_SELF)app/compose.py)" < app.yml > "$$tmp"; \
 	chmod 644 "$$tmp"; mv -f "$$tmp" docker/docker-compose.yml; printf 'services: {}\n' > docker/docker-compose.$(STAGE).yml
 else
 	@:
