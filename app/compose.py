@@ -11,6 +11,10 @@ import yaml
 
 # Připnuté verze služeb na jednom místě pro všechny projekty
 POSTGRES = 'postgres:18.7-bookworm'
+# MySQL jako produkční cluster, RabbitMQ a clamd jako na hostech
+MYSQL = 'mysql:8.0.46'
+RABBITMQ = 'rabbitmq:3.12.4-management-alpine'
+CLAMAV = 'clamav/clamav:1.5.5_base'
 GARAGE = 'dxflrs/garage:v2.5.0'
 MAILPIT = 'axllent/mailpit:v1.33.1'
 FFMPEG = 'appsdevteam/ffmpeg:9.1-1'
@@ -30,8 +34,8 @@ def main():
     def named(suffix, **options):
         return {'container_name': '${PROJECT_NAME}_' + suffix, 'hostname': '${PROJECT_NAME}_' + suffix, **options}
 
-    # Heslo superuživatele DB je v .env jen pro kontejner databáze
-    environment = {'PORT': '80', 'APP_CONFIG': '/etc/app/app.yml', 'POSTGRES_PASSWORD': ''}
+    # Hesla superuživatelů DB jsou v .env jen pro kontejner databáze
+    environment = {'PORT': '80', 'APP_CONFIG': '/etc/app/app.yml', 'POSTGRES_PASSWORD': '', 'MYSQL_ROOT_PASSWORD': ''}
     services, depends = {}, {}
 
     def postgres():
@@ -51,6 +55,42 @@ def main():
             command=['postgres', *[x for option in options for x in ('-c', option)]])
         if not local:
             services['postgres']['tmpfs'] = ['/var/lib/postgresql']
+
+    def mysql():
+        # Uživatel a hesla z config/, na serveru je má projekt tam taky (databázi hostu nikdo nezakládá)
+        environment.update({'MYSQL_USER': '${MYSQL_USER:-app}', 'MYSQL_PASSWORD': '${MYSQL_PASSWORD:-app}'})
+        services['mysql'] = named(
+            'mysql', image=MYSQL, ports=[f'{ip}:3306:3306'],
+            # Bez MYSQL_ROOT_HOST by image založil root@'%', root smí jen z kontejneru (make db-recreate)
+            environment={'MYSQL_ROOT_PASSWORD': '${MYSQL_ROOT_PASSWORD:-root}', 'MYSQL_ROOT_HOST': 'localhost', 'MYSQL_DATABASE': '${PROJECT_NAME}',
+                         'MYSQL_USER': '${MYSQL_USER:-app}', 'MYSQL_PASSWORD': '${MYSQL_PASSWORD:-app}'},
+            # Vývojová a testovací DB: bez binlogu a fsync při commitu; performance_schema by vzalo ~400 MB RAM
+            command=['--skip-log-bin', f'--innodb-flush-log-at-trx-commit={2 if local else 0}', '--performance-schema=OFF',
+                     *([] if local else ['--innodb-doublewrite=OFF'])],
+            # Přes TCP: dočasný server při zakládání datadiru síť nemá
+            healthcheck={'test': ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '--silent'], 'interval': '2s', 'timeout': '5s', 'retries': 90})
+        services['mysql'].update({'volumes': ['./.mysql:/var/lib/mysql']} if local else {'tmpfs': ['/var/lib/mysql']})
+        depends['mysql'] = {'condition': 'service_healthy'}
+
+    def rabbitmq():
+        environment.update({'BROKER_USER': '${BROKER_USER:-app}', 'BROKER_PASSWORD': '${BROKER_PASSWORD:-app}'})
+        services['rabbitmq'] = named(
+            'rabbitmq', image=RABBITMQ, ports=[f'{ip}:15672:15672'] if local else [],
+            volumes=['./.rabbitmq:/var/lib/rabbitmq'] if local else [],
+            environment={'RABBITMQ_DEFAULT_USER': '${BROKER_USER:-app}', 'RABBITMQ_DEFAULT_PASS': '${BROKER_PASSWORD:-app}'},
+            # Běží jako root: bez čekání na cookie by ji založila dřív než broker, ten by ji nepřečetl a skončil
+            healthcheck={'test': ['CMD-SHELL', 'test -s /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q check_port_connectivity'],
+                         'interval': '10s', 'timeout': '15s', 'retries': 10, 'start_period': '60s', 'start_interval': '2s'})
+        depends['rabbitmq'] = {'condition': 'service_healthy'}
+
+    def clamav():
+        # V CI není: první start stahuje ~300 MB signatur a trvá minuty
+        if local:
+            # upstream vydává jen amd64
+            services['clamav'] = named(
+                'clamav', image=CLAMAV, platform='linux/amd64', volumes=['./.clamav:/var/lib/clamav'],
+                healthcheck={'test': ['CMD-SHELL', '[ "$$(echo PING | nc 127.0.0.1 3310)" = "PONG" ]'],
+                             'interval': '30s', 'timeout': '5s', 'retries': 3, 'start_period': '15m', 'start_interval': '10s'})
 
     def s3():
         key, secret, bucket = '${S3_ACCESS_KEY:-dummy-app}', '${S3_SECRET_KEY:-dummy-app-secret}', '${S3_BUCKET:-app}'
@@ -84,7 +124,7 @@ def main():
         for i in range(1, 5) if local else ():
             services[f'playwright_{i}'] = server(f'playwright_{i}', pull_policy='never')
 
-    known = {'relationships': {'postgres': postgres, 's3': s3, 'ffmpeg': ffmpeg}, 'dev': {'mailpit': mailpit, 'playwright': playwright}}
+    known = {'relationships': {'postgres': postgres, 'mysql': mysql, 'rabbitmq': rabbitmq, 'clamav': clamav, 's3': s3, 'ffmpeg': ffmpeg}, 'dev': {'mailpit': mailpit, 'playwright': playwright}}
     for group, names in (('relationships', app['relationships'].values()), ('dev', app['dev'])):
         for name in dict.fromkeys(names):
             if name not in known[group]:
