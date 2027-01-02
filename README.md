@@ -2,10 +2,10 @@
 
 Sdílené make cíle webových projektů AppsDevTeam (šablona sandbox, Docker, Nette). Projekt má dva tenké
 makefily - v kořeni a v `project/`: nastavení, vlastní cíle a načtení tohoto balíčku. Složku `docker/`
-i s makefilem vytvoří `make config` z `project/app.yml`. Oprava nebo nový cíl se tak dělá jednou tady, ne v kopiích ve všech
+i s makefilem vytvoří `make config` z `app.yml`. Oprava nebo nový cíl se tak dělá jednou tady, ne v kopiích ve všech
 projektech.
 
-Verze 3 umí jen projekty s `project/app.yml` a configem podle [Konfigurace](#konfigurace), `make config` jiného
+Verze 3 umí jen projekty s `app.yml` v kořeni (3.0 ho měla v `project/`) a configem podle [Konfigurace](#konfigurace), `make config` jiného
 projektu skončí chybou. Projekt s vlastním `docker/` zůstává na verzi 2.
 
 Není to composer balíček: část cílů běží dřív, než existuje `vendor/` (`make config` na čerstvém
@@ -120,7 +120,8 @@ skutečnými hodnotami vývojáře. Sada je jedna pro všechno, vzniknou z ní t
    a znovu zašifrovat.
 2. `config/project/config/stage/<stage>.neon` přesunout do `config/<stage>.neon`.
 3. Smazat `config/docker/` a `config/project/`, `DOCKER_VOLUME_FLAG` a `DOCKER_SELENIUM`.
-4. Nová verze v `config/.env.skeleton` (recept), `make config && make docker-upd`.
+4. Z `docker/`, `crontab.<stage>` a konfigurace webu sepsat `app.yml` v kořeni, `docker/` smazat.
+5. Nová verze v `config/.env.skeleton` (recept), `make config && make docker-upd`.
 
 ## Rozšíření
 
@@ -157,14 +158,14 @@ cílů musí sedět s receptem.
 
 ## `app.yml`
 
-Projekt s `project/app.yml` (formát v README [docker-php](https://github.com/AppsDevTeam/docker-php)) nemá v gitu `docker/`
+Projekt s `app.yml` v kořeni repozitáře (formát v README [docker-php](https://github.com/AppsDevTeam/docker-php)) nemá v gitu `docker/`
 ani compose. `make config` (`_env` na stage `local` a `ci`) složku vytvoří celou, i s `.gitignore`, který ji ignoruje:
 
 - `docker-compose.yml` z `app.yml` (`app/compose.py`, běží v image aplikace, která soubor i zkontroluje), ostatní soubory
   z `app/docker/`. Ručně se nic neupravuje, po změně `app.yml` stačí `make config && make docker-upd`.
 - `type` a `server` určují `PHP_IMAGE` a `PHP_VARIANT` ve všech `.env`, hodnota z receptu neplatí. Když image nezná
   nový klíč `app.yml`, je stažený starší: `docker pull` (CI stahuje vždy).
-- Kontejner aplikace je `<PROJECT_NAME>_php` (služba `app`), kód má připojený ze složky.
+- Kontejner aplikace je `<PROJECT_NAME>_php` (služba `app`), kód má připojený ze složky, `app.yml` zvlášť jako `/etc/app/app.yml` (`APP_CONFIG`).
 - `docker-up*` odstraní kontejnery služeb, které compose už nezná (`--remove-orphans`): při přechodu z vlastního compose drží
   jméno `<PROJECT_NAME>_php` stará služba `php`.
 - Domény webu jsou proměnné uvedené jako klíče v `project/config/hosts.neon`: z nich je `WEB_HOSTS` v `docker/.env`, jména

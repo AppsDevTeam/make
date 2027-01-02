@@ -31,7 +31,7 @@ def main():
         return {'container_name': '${PROJECT_NAME}_' + suffix, 'hostname': '${PROJECT_NAME}_' + suffix, **options}
 
     # Heslo superuživatele DB je v .env jen pro kontejner databáze
-    environment = {'PORT': '80', 'POSTGRES_PASSWORD': ''}
+    environment = {'PORT': '80', 'APP_CONFIG': '/etc/app/app.yml', 'POSTGRES_PASSWORD': ''}
     services, depends = {}, {}
 
     def postgres():
@@ -103,7 +103,7 @@ def main():
             'PHP_IMAGE': '${PHP_IMAGE}', 'VARIANT': '${PHP_VARIANT}', 'DEV': '1' if local else '0', 'APT_PACKAGES': ' '.join(app['packages'])}},
         restart='always', working_dir='/var/www/html', **sandbox,
         tmpfs=['/tmp:noexec,nosuid,size=1g', '/var/tmp:noexec,nosuid,size=1g'],
-        volumes=['${PROJECT_ROOT}:/var/www/html', './php/conf.d:/usr/local/etc/php/conf.d:ro', './tls:/etc/app/tls:ro'],
+        volumes=['${PROJECT_ROOT}:/var/www/html', '../app.yml:/etc/app/app.yml:ro', './php/conf.d:/usr/local/etc/php/conf.d:ro', './tls:/etc/app/tls:ro'],
         ports=[f'{ip}:{port}:{port}' for port in (80, 443, 1420)],
         networks={'default': {'gw_priority': 100, 'aliases': [host for host in os.environ['WEB_HOSTS'].split(',') if host]}},
         env_file='.env', environment=environment)
@@ -119,7 +119,7 @@ def main():
         def ignore_aliases(self, data):
             return True
 
-    print('# Generuje make config z project/app.yml (adt/make), neupravovat')
+    print('# Generuje make config z app.yml (adt/make), neupravovat')
     print(yaml.dump({'services': {'app': web, 'composer': composer, **services}}, Dumper=Dumper, sort_keys=False, allow_unicode=True, width=200), end='')
 
 
