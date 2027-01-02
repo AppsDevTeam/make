@@ -1,13 +1,15 @@
 # adt/make
 
-Sdílené make cíle webových projektů AppsDevTeam (šablona sandbox, Docker, Nette). Projekt má dál
-tři makefily - v kořeni, v `project/` a v `docker/` - ale jen tenké: nastavení, vlastní cíle
-a načtení tohoto balíčku. Oprava nebo nový cíl se tak dělá jednou tady, ne v kopiích ve všech
+Sdílené make cíle webových projektů AppsDevTeam (šablona sandbox, Docker, Nette). Projekt má dva tenké
+makefily - v kořeni a v `project/`: nastavení, vlastní cíle a načtení tohoto balíčku. Složku `docker/`
+i s makefilem vytvoří `make config` z `project/app.yml`. Oprava nebo nový cíl se tak dělá jednou tady, ne v kopiích ve všech
 projektech.
 
+Verze 3 umí jen projekty s `project/app.yml` a configem podle [Konfigurace](#konfigurace), `make config` jiného
+projektu skončí chybou. Projekt s vlastním `docker/` zůstává na verzi 2.
+
 Není to composer balíček: část cílů běží dřív, než existuje `vendor/` (`make config` na čerstvém
-checkoutu), a `docker/makefile` stojí v `docker/` mimo `project/` (na serveru v `~/docker`), kde `vendor/`
-není vůbec.
+checkoutu).
 Makefile si proto tag stáhne sám (GitHub archiv, `curl` nebo `wget`) do `.make/<verze>/` vedle sebe
 a make se po stažení spustí znovu. Před rozbalením ověří SHA256 archivu proti `ADT_MAKE_SHA256`:
 stažený kód se spouští u vývojářů, v CI i na serverech, takže přepsaný tag nebo převzatý GitHub
@@ -59,8 +61,7 @@ include $(ADT_MAKE_DIR)/root.mk
 	tar xzf $$t/a.tgz -C $$t && rm $$t/a.tgz && mkdir -p .make && rm -rf .make/$* && mv $$t/* .make/$* && rmdir $$t
 ```
 
-`project/makefile` a `docker/makefile` stejně, jen bez čtení `config/.env.common` (verzi mají
-v `.env`) a s `project.mk` / `docker.mk` místo `root.mk`:
+`project/makefile` stejně, jen bez čtení `config/.env.common` (verzi má v `.env`) a s `project.mk` místo `root.mk`:
 
 ```make
 -include .env
@@ -91,6 +92,36 @@ Vývoj balíčku: `ADT_MAKE_DEV=/absolutní/cesta/ke/klonu make ...` načte klon
 (PHP skripty z `bin/` ale běží v kontejneru, kam klon namountovaný není). Nová verze = tag
 `vX.Y.Z` + GitHub release, v projektech `ADT_MAKE_VERSION` a `make config`.
 
+## Konfigurace
+
+```
+config/
+  .env.skeleton   verze z receptů, needituje se
+  .env.common     společné pro všechny stage
+  .env.<stage>    všechno pro danou stage (serverové stage zašifrované SOPS)
+  <stage>.neon    neon stage, kopíruje se do project/config/stage/ jen ten aktuální
+```
+
+Vrstvy se skládají v tomhle pořadí, poslední výskyt vyhrává; nakonec ještě `config/.env.<stage>.secrets` (gitignore) se
+skutečnými hodnotami vývojáře. Sada je jedna pro všechno, vzniknou z ní tři soubory:
+
+| | |
+|---|---|
+| `docker/.env` | prostředí kontejneru. Odtud čte proměnné aplikace, stejně jako na serveru: po změně `make config && make docker-upd` |
+| `project/.env` | make, obálky příkazů a adt/configurator (jména proměnných pro `%env.*%` v neonu), bez `POSTGRES_PASSWORD` |
+| `.env` | kořenový makefile a `source .env` v CI, bez hodnot, které by v shellu bez uvozovek selhaly |
+
+`project/config/stage/*.neon` patří do `.gitignore` projektu.
+
+### Převod z verze 2
+
+1. Obsah `config/docker/.env.<stage>` a `config/project/.env.<stage>` přesunout do `config/.env.<stage>`, `.env.common` stejně.
+   Má-li jedna proměnná v obou jinou hodnotu, musí se jedna přejmenovat. Zašifrované soubory nejdřív rozšifrovat, sloučit
+   a znovu zašifrovat.
+2. `config/project/config/stage/<stage>.neon` přesunout do `config/<stage>.neon`.
+3. Smazat `config/docker/` a `config/project/`, `DOCKER_VOLUME_FLAG` a `DOCKER_SELENIUM`.
+4. Nová verze v `config/.env.skeleton` (recept), `make config && make docker-upd`.
+
 ## Rozšíření
 
 Vlastní vrstva cílů nad balíčkem (např. firemní nástroje, které nejsou součástí projektu):
@@ -107,13 +138,12 @@ Vlastní vrstva cílů nad balíčkem (např. firemní nástroje, které nejsou 
 
 | Cíl | |
 |---|---|
-| `config` | pracovní kopie pro `local` (`_env`; `CONFIG_STAGE=ci` v CI), lokální hodnoty do `.env`; do `docker/.env` pravidla routeru lokální proxy `LOCAL_PROXY_RULE_HTTP` a `LOCAL_PROXY_RULE_SNI` (`Host(...) \|\| Host(...)` pro každou doménu z `PROJECT_URL`) pro `docker-compose.local-proxy.yml` receptu; háček `config-after::` |
-| `_env STAGE=<stage>` | `.env` v kořeni, `docker/` a `project/` z vrstev v `config/` (`config/.env.skeleton` šablony s verzemi nástrojů, když existuje, pak `.env.common` …), jako poslední vrstva volitelný `config/.env.<stage>.secrets` a `config/<dir>/.env.<stage>.secrets` (gitignore, skutečné hodnoty vývojáře - v gitu mají `local` a `ci` jen čitelné `dummy-…` hodnoty, projekt se rozjede bez klíčů), soubory stage; háček `_env-after::`. Zašifrovanou vrstvu (SOPS, serverové stage) neumí - na serveru ji předem rozšifruje deploy, jinde `ENV_LAYER_CAT` (viz [Rozšíření](#rozšíření)). Deploy ho pouští na serveru. Skládá se do dočasného `.env.tmp.XXXXXX` (0600) vedle cíle, který se smaže i při pádu nebo přerušení (jen `kill -9` ho nechá - projekt ho může přidat do `.gitignore`: `.env.tmp.*`) |
-| `_tls-cert` | (součást `_env`) na stage `local`/`ci` vygeneruje self-signed certifikát webu pro `PROJECT_URL` (se SAN, 10 let) do `TLS_CERT_DIR` (`docker/nginx/etc/nginx/conf.d`, s receptem frankenphp `docker/frankenphp/tls`), jen když chybí; necommituje se |
+| `config` | pracovní kopie pro `local` (`_env`; `CONFIG_STAGE=ci` v CI), lokální hodnoty do `.env`; do `docker/.env` pravidla routeru lokální proxy `LOCAL_PROXY_RULE_HTTP` a `LOCAL_PROXY_RULE_SNI` (`Host(...) \|\| Host(...)` pro každou doménu webu) pro `docker-compose.local-proxy.yml` receptu; háček `config-after::` |
+| `_env STAGE=<stage>` | `.env` v kořeni, `docker/` a `project/` a neon stage (viz [Konfigurace](#konfigurace)), pro `local` a `ci` celá složka `docker/`; háček `_env-after::`. Zašifrovanou vrstvu (SOPS, serverové stage) neumí, rozšifruje ji `ENV_LAYER_CAT` (viz [Rozšíření](#rozšíření)). Skládá se do dočasného `.env.tmp.XXXXXX` (0600), který se smaže i při pádu nebo přerušení (jen `kill -9` ho nechá, projekt ho může přidat do `.gitignore`: `.env.tmp.*`) |
+| `_tls-cert` | (součást `_env`) na stage `local`/`ci` vygeneruje self-signed certifikát pro domény webu (se SAN, 10 let) do `TLS_CERT_DIR` (`docker/tls`), jen když chybí |
 | `secrets-check` (do 2.0 `_secrets-check`, zůstává jako alias) | po řádcích nezašifrované hodnoty proměnných s citlivým jménem (`SECRETS_KEYS`, bez ohledu na velikost písmen, i `export VAR = …`, výjimky `SECRETS_ALLOW`) v `SOPS_CHECK_FILES` (default všechny `config/**/.env.*` v indexu gitu včetně `.env.common` a nové nesledované); neprázdná hodnota za prvním `=` musí být celá `ENC[...]` (volitelně v uvozovkách), nebo `dummy-…` (zjevně nefunkční hodnota pro `local` a `ci`, skutečná je v `.secrets` mimo git; totéž pouští gitleaks) - `ENC[` v komentáři nebo za hodnotou neprojde. `SECRETS_CHECK_SOURCE=worktree` (default - CI i ruční `make secrets-check` před `git add`) čte pracovní adresář, `index` (pre-commit hook) **stagnutý obsah** (`git show :<soubor>`) - plaintext stagnutý a pak zašifrovaný jen na disku neprojde, soubor mimo index se přeskočí; `SECRETS_KEYS` musí sedět s `encrypted_regex` v `.sops.yaml` |
-| `env-check` (do 2.0 `_env-check`, alias) | zdvojené proměnné ve vrstvách `config/` (`.env.skeleton`, `.env.common`, `<dir>/.env.common`, `.env.<stage>`, `<dir>/.env.<stage>` pro každou stage a podadresář): stejná proměnná dvakrát v jednom souboru, nebo v pozdější vrstvě se **stejnou** hodnotou jako ve vrstvě před ní (smazat). Přepsání jinou hodnotou je záměr a projde, `ENC[...]` se neporovnává, metadata sops (`sops_*`) se přeskakují. Zdvojený klíč v `.env` rozbije nástroj, který ho nečte jako Docker Compose (poslední vyhrává). Dál hlídá `APP_DEVELOPERS`: každá položka musí být `"<jméno>@ssh-ed25519 <klíč>"` - jiné (bcrypt hashe z adt/configurator 6) configurator 7 tiše ignoruje a ladicí režim nefunguje. Vypisuje soubor, řádek a jméno, hodnotu ne. `ENV_CHECK_SOURCE` jako `SECRETS_CHECK_SOURCE` (`bin/env-check`) |
+| `env-check` (do 2.0 `_env-check`, alias) | zdvojené proměnné ve vrstvách `config/` (`.env.skeleton`, `.env.common`, `.env.<stage>` pro každou stage): stejná proměnná dvakrát v jednom souboru, nebo v pozdější vrstvě se **stejnou** hodnotou jako ve vrstvě před ní (smazat). Přepsání jinou hodnotou je záměr a projde, `ENC[...]` se neporovnává, metadata sops (`sops_*`) se přeskakují. Zdvojený klíč v `.env` rozbije nástroj, který ho nečte jako Docker Compose (poslední vyhrává). Dál hlídá `APP_DEVELOPERS`: každá položka musí být `"<jméno>@ssh-ed25519 <klíč>"` - jiné (bcrypt hashe z adt/configurator 6) configurator 7 tiše ignoruje a ladicí režim nefunguje. Vypisuje soubor, řádek a jméno, hodnotu ne. `ENV_CHECK_SOURCE` jako `SECRETS_CHECK_SOURCE` (`bin/env-check`) |
 | `secrets-scan [SECRETS_SCAN_RANGE=<a>..<b>]` | gitleaks (`GITLEAKS_IMAGE` připnutý verzí a digestem) bez sítě nad rozsahem commitů (CI, prázdný = celá historie); `GITLEAKS_RUN` (konfigurace i spuštění) mohou použít další cíle. Konfigurace z `bin/gitleaks-config`: výchozí pravidla (nebo `.gitleaks.toml` projektu, který je rozšiřuje sám) a pravidlo `adt-dotenv-secret` ze `SECRETS_KEYS` - v `config/**/.env.*` je proměnná s citlivým jménem a jinou hodnotou než `ENC[...]` secret bez ohledu na tvar hodnoty (výchozí pravidla znají jen tvary tokenů, obyčejné heslo v hodnotě proměnné by jim prošlo); výjimky `SECRETS_ALLOW` platí i tady, falešné nálezy otiskem v `.gitleaksignore`. Dočasný `.gitleaks.adt.toml` vzniká v repu (v CI s dind docker jiné cesty nevidí) a hned se maže |
-| `nginx-check` | `nginx -t` konfigurace nginx každé stage (`config/.env.<stage>` bez `local` a `ci`, jiné `NGINX_CHECK_STAGES`) v image `NGINX_IMAGE` stejným `start.sh`, jakým startuje kontejner - z image, nebo `docker/nginx/start.sh` starších receptů (adt/recipes < 1.33.0 se přeskočí) - bez sítě, jména ze statických `*_pass` a `upstream` dostanou 127.0.0.1, chybějící `${NGINX_*}` stage compose zástupnou hodnotu. Chytí třeba duplicitní `location` z `include/app` projektu a šablony receptu dřív, než nginx po deployi skončí v restart smyčce. Pouští ho pre-commit (adt/devops) a CI |
 | `check-extensions` | runtime PHP má všechna `ext-*` z composer.json a composer.lock (`bin/check-extensions.php`); v `_install` automaticky (`CHECK_EXTENSIONS=0` vypne); `CHECK_EXTENSIONS_PHP` = php, ve kterém se kontroluje (deploy >= 1.22 ho směruje do preprod kopie `php-next` v `deploy:build`, pojistka po `dupd up` v publishi) |
 | `playwright-restart` | restart Playwright kontejnerů projektu |
 | `help` (výchozí) | seznam cílů včetně přeposílaných |
@@ -125,14 +155,15 @@ Deploy (`make deploy`, `deploy-publish`, `deploy-unlock -- <stage>`) je v
 [adt/docker-deployer](https://github.com/AppsDevTeam/docker-deployer) (`make/deploy.mk`), verze
 cílů musí sedět s receptem.
 
-## Projekt s `app.yml`
+## `app.yml`
 
 Projekt s `project/app.yml` (formát v README [docker-php](https://github.com/AppsDevTeam/docker-php)) nemá v gitu `docker/`
 ani compose. `make config` (`_env` na stage `local` a `ci`) složku vytvoří celou, i s `.gitignore`, který ji ignoruje:
 
 - `docker-compose.yml` z `app.yml` (`app/compose.py`, běží v image aplikace, která soubor i zkontroluje), ostatní soubory
   z `app/docker/`. Ručně se nic neupravuje, po změně `app.yml` stačí `make config && make docker-upd`.
-- `type` a `server` určují `PHP_IMAGE` a `PHP_VARIANT` ve všech `.env`, hodnota z receptu neplatí.
+- `type` a `server` určují `PHP_IMAGE` a `PHP_VARIANT` ve všech `.env`, hodnota z receptu neplatí. Když image nezná
+  nový klíč `app.yml`, je stažený starší: `docker pull` (CI stahuje vždy).
 - Kontejner aplikace je `<PROJECT_NAME>_php` (služba `app`), kód má připojený ze složky.
 - `docker-up*` odstraní kontejnery služeb, které compose už nezná (`--remove-orphans`): při přechodu z vlastního compose drží
   jméno `<PROJECT_NAME>_php` stará služba `php`.

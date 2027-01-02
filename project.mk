@@ -72,12 +72,12 @@ init:
 	$(MAKE) --no-print-directory init-after
 	@$(MAKE) --no-print-directory _app-workers ACTION=start
 
-# Projekt s app.yml má konzumery ve stejném kontejneru jako web, běží tedy už před migracemi: konzumer fronty nad
+# Konzumery jsou ve stejném kontejneru jako web, běží tedy už před migracemi: konzumer fronty nad
 # databází si svou tabulku založí sám a migrace na ní spadne. Workery mají v supervisoru jméno <worker>:<worker>_NN,
 # web dvojtečku nemá.
 .PHONY: _app-workers
 _app-workers:
-ifneq ($(and $(wildcard app.yml),$(filter local ci,$(STAGE))),)
+ifneq ($(filter local ci,$(STAGE)),)
 	@docker exec $(PROJECT_NAME)_php sh -c 'supervisorctl status | sed -n "s/^\([^ :]*\):.*/\1:*/p" | sort -u | xargs -r supervisorctl $(ACTION)' || true
 else
 	@:

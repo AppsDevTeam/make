@@ -103,7 +103,7 @@ def main():
             'PHP_IMAGE': '${PHP_IMAGE}', 'VARIANT': '${PHP_VARIANT}', 'DEV': '1' if local else '0', 'APT_PACKAGES': ' '.join(app['packages'])}},
         restart='always', working_dir='/var/www/html', **sandbox,
         tmpfs=['/tmp:noexec,nosuid,size=1g', '/var/tmp:noexec,nosuid,size=1g'],
-        volumes=['${PROJECT_ROOT}:/var/www/html${DOCKER_VOLUME_FLAG:-}', './php/conf.d:/usr/local/etc/php/conf.d:ro', './tls:/etc/app/tls:ro'],
+        volumes=['${PROJECT_ROOT}:/var/www/html', './php/conf.d:/usr/local/etc/php/conf.d:ro', './tls:/etc/app/tls:ro'],
         ports=[f'{ip}:{port}:{port}' for port in (80, 443, 1420)],
         networks={'default': {'gw_priority': 100, 'aliases': [host for host in os.environ['WEB_HOSTS'].split(',') if host]}},
         env_file='.env', environment=environment)
