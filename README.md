@@ -180,7 +180,7 @@ ani compose. `make config` (`_env` na stage `local` a `ci`) složku vytvoří ce
 | `relationships: s3` | `garage` (data v `docker/.garage`) | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
 | `relationships: ffmpeg` | `video` | `FFMPEG_URL` |
 | `dev: mailpit` | `mailpit`, SMTP na 1025, schránka na `http://<PROJECT_IP>:8025` | |
-| `dev: playwright` | `playwright`, lokálně i `playwright_1` až `playwright_4` | |
+| `dev: playwright` | `playwright` a pro části suity (`TEST_SHARDS_<Suite>`) `playwright_1` až `playwright_4` | |
 
 Stejné proměnné pro `postgres`, `s3` a `ffmpeg` dává platforma na serveru, konfigurace databáze a úložiště proto může být pro
 všechny stage jedna. `mysql`, `rabbitmq` a `clamav` jsou na serveru služby hostu (`db`, `rabbitmq`, `clamav`) a přístupy má projekt v `config/`.

@@ -121,7 +121,7 @@ def main():
                                   '${PROJECT_ROOT}/tests/_output:/var/www/html/tests/_output'], **HARDENED, **options)
         services['playwright'] = server('playwright', build={'context': './playwright'})
         # Server drží jediný prohlížeč, části suity puštěné souběžně (TEST_SHARDS_<Suite>) mají každá svůj
-        for i in range(1, 5) if local else ():
+        for i in range(1, 5):
             services[f'playwright_{i}'] = server(f'playwright_{i}', pull_policy='never')
 
     known = {'relationships': {'postgres': postgres, 'mysql': mysql, 'rabbitmq': rabbitmq, 'clamav': clamav, 's3': s3, 'ffmpeg': ffmpeg}, 'dev': {'mailpit': mailpit, 'playwright': playwright}}
